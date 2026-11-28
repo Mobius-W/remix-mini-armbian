@@ -249,7 +249,10 @@ jobs:
             DTS_TXT=$(strings "$DTB")
           fi
           for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac"; do
-            if printf '%s' "$DTS_TXT" | grep -q "$node"; then
+            # ★ 不用 printf | grep -q：grep -q 命中即关管道，printf 收到 SIGPIPE
+            #   提前终止 → 大文本时分批误判"缺节点"（run 46168262102 假阴性的根因）。
+            #   here-string 无管道，可靠。
+            if grep -qF "$node" <<< "$DTS_TXT"; then
               echo "  OK   DTB 含 $node"
             else
               echo "::error::DTB 缺节点 $node（以太网将不可用）"
