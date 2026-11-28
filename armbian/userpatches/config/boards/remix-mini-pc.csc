@@ -37,7 +37,10 @@ BOOTCONFIG="pine64_plus_defconfig"
 CRUSTCONFIG="a64_defconfig"
 
 # ---- 内核设备树：本板专用，替换官方 pine64 -------------------------------
-# 源码：userpatches/kernel/archive/sunxi-6.18/dt/sun50i-h64-remix-mini-pc.dts
+# 源码：userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini-pc.dts
+# ★ 目录必须叫 dt_64：Armbian sunxi-6.18 官方 0000.patching_config.yaml 里
+#   dts-directories 的 source 名是 dt_64，copy_bare_files 只认这个名字，
+#   放 dt/ 不会被复制进内核树（主线同名 DTS 无 ac200 节点 → 以太网失效）。
 # 在主线 remix DTS 基础上加了 AC200 + EMAC + PHY package 节点（ ethernet 使能）。
 BOOT_FDT_FILE="allwinner/sun50i-h64-remix-mini-pc.dtb"
 

@@ -14,7 +14,7 @@ rk3399-mid 在 GitHub 上成功打包过一次 Armbian，关键点：
 | 成功要素 | 3399mid 做法 | 本工程沿用 |
 |---|---|---|
 | 不 fork armbian/build | 三方 checkout（build + os + 本仓库），拼 userpatches | ✅ 同构 |
-| 板级 DTS 自己写 | `userpatches/.../dt/rk3399-mid.dts` | ✅ `dt/sun50i-h64-remix-mini-pc.dts` |
+| 板级 DTS 自己写 | `userpatches/.../dt/rk3399-mid.dts` | ✅ `dt_64/sun50i-h64-remix-mini-pc.dts`（目录名必须是 dt_64） |
 | 驱动自己适配 | 两个 kernel patch（es7243 / imx307） | ✅ 两个 AC200 backport patch |
 | 增量开内核符号 | `custom_kernel_config__*` hook | ✅ `custom_kernel_config__remix_ac200` |
 | 编译前预检 | 按顺序 `git apply` 所有 patch | ✅ workflow 的 Preflight step + 本地 `tools/preflight.sh` |
@@ -65,7 +65,7 @@ armbian/
 │   ├── kernel/archive/sunxi-6.18/
 │   │   ├── 0001-mfd-add-ac200.patch             # MFD 驱动 backport（主线 1d53aa3f）
 │   │   ├── 0002-net-phy-add-xpowers-acx00.patch # PHY 驱动 backport（主线 6cc2fbce）
-│   │   └── dt/sun50i-h64-remix-mini-pc.dts      # 主线 DTS + AC200/EMAC/PHY package 节点
+│   │   └── dt_64/sun50i-h64-remix-mini-pc.dts   # 主线 DTS + AC200/EMAC/PHY package 节点（dt_64 才会被复制）
 │   └── u-boot/v2026.10/                         # TOC0 引导相关（见 docs）
 ├── tools/
 │   ├── gen_ac200_patches.py                     # 从主线 commit 重新生成两个 patch

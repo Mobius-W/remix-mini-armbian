@@ -5,7 +5,9 @@ set -uo pipefail
 
 ROOT="$(cd "$(cd "$(dirname "$0")/../.." && pwd)" && pwd)"   # .../remixmini
 PATCHDIR="$ROOT/armbian/userpatches/kernel/archive/sunxi-6.18"
-DTS="$PATCHDIR/dt/sun50i-h64-remix-mini-pc.dts"
+# Armbian 官方 sunxi-6.18 的 0000.patching_config.yaml 里 dts-directories
+# source 名是 dt_64（arm64），copy_bare_files 只认这个名字；放 dt/ 不会被复制。
+DTS="$PATCHDIR/dt_64/sun50i-h64-remix-mini-pc.dts"
 KVER=6.18.64
 BASE="https://raw.githubusercontent.com/gregkh/linux/v${KVER}"
 TMP=$(mktemp -d /tmp/remix-preflight.XXXXXX)

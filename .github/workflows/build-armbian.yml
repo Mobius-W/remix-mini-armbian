@@ -75,6 +75,17 @@ jobs:
           echo
           echo "=== 板级配置 ==="
           head -30 build/userpatches/config/boards/remix-mini-pc.csc
+          # 硬校验 DTS 落位目录名：Armbian sunxi-6.18 官方 0000.patching_config.yaml
+          # 的 dts-directories source 是 dt_64，copy_bare_files 只认这个名字。
+          # 放 dt/ 时内核会用主线自带同名 DTS（无 ac200 节点）→ 以太网 probe 不到。
+          DTCFG=build/patch/kernel/archive/sunxi-6.18/0000.patching_config.yaml
+          if [ -f "$DTCFG" ]; then
+            grep -q 'source: "dt_64"' "$DTCFG" \
+              || { echo "::error::官方 patching_config 里没有 dt_64 source，DTS 落位规则变了"; exit 1; }
+          fi
+          [ -f build/userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini-pc.dts ] \
+            || { echo "::error::DTS 必须在 dt_64/ 目录（不是 dt/），否则不会被复制进内核树"; exit 1; }
+          echo "  OK   DTS 落位目录 dt_64/ 正确"
 
       # ---------- 3. 主机依赖 ----------
       - name: Install build requirements
