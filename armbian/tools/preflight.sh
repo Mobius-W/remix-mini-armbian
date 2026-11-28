@@ -36,11 +36,18 @@ grep -qE '^config MFD_AC200' "$TMP/k/drivers/mfd/Kconfig" && ok "MFD Kconfig 符
 grep -qE '^config XPOWERS_ACX00_PHY' "$TMP/k/drivers/net/phy/Kconfig" && ok "PHY Kconfig 符号" || bad "PHY Kconfig 符号缺失"
 
 echo
-echo "=== [2] 6.18 兼容性（devm_kzalloc_obj 不应出现）==="
+echo "=== [2] 6.18 兼容性（不应出现 6.19+ 才有的 API）==="
 if grep -rq 'devm_kzalloc_obj\|devm_kmalloc_obj' "$TMP/k/drivers"; then
   bad "补丁用了 6.18 不存在的 devm_k*_obj API"
 else
   ok "无 devm_k*_obj，6.18 兼容"
+fi
+# struct phy_driver.disable_autonomous_eee 是 6.19+ 才加的成员，
+# 6.18 编译会报 "has no member named 'disable_autonomous_eee'"（CI run 46160640574 教训）。
+if grep -rq 'disable_autonomous_eee' "$TMP/k/drivers"; then
+  bad "补丁用了 6.18 phy_driver 不存在的 disable_autonomous_eee"
+else
+  ok "无 disable_autonomous_eee，6.18 兼容"
 fi
 
 echo

@@ -109,7 +109,22 @@ jobs:
             echo "--- $(basename "$p")"
             git -C "$TREE" apply "$GITHUB_WORKSPACE/$p"
           done
-          echo "All kernel userpatches applied cleanly, in order."
+          echo "All kernel userpatches applied cleanly, in order (git apply)."
+
+          # Armbian 真正构建用的是 GNU patch（不是 git apply），而它的内核树
+          # 在打 userpatches 前已过官方 patch 集，上下文可能与裸 gregkh 树不同。
+          # 再在独立副本上用 GNU patch 按序 apply 一次，确保 Build 阶段不会
+          # 到第 8 分钟才暴露 hunk 失配（2026-11-28 run 46159503642 的教训）。
+          TREE2="$RUNNER_TEMP/kpreflight-gnu"
+          cp -a "$TREE" "$TREE2"
+          git -C "$TREE2" reset --hard -q HEAD
+          git -C "$TREE2" clean -fdq
+          for p in build/userpatches/kernel/archive/sunxi-6.18/*.patch; do
+            echo "--- GNU patch: $(basename "$p")"
+            ( cd "$TREE2" && patch -p1 --batch --forward < "$GITHUB_WORKSPACE/$p" ) \
+              || { echo "::error::GNU patch 失败: $(basename "$p")"; exit 1; }
+          done
+          echo "All kernel userpatches applied cleanly, in order (GNU patch)."
 
       # ---------- 4. 编译 ----------
       - name: Build Armbian image
@@ -191,7 +206,14 @@ jobs:
             exit 1
           fi
           echo "--- 使用 $DTB"
-          DTS_TXT=$(dtc -I dtb -O dts "$DTB" 2>/dev/null)
+          # 优先用 dtb 反编译查节点；runner 没装 dtc 时退回二进制 strings 查
+          # （ compatible 字符串在 dtb 的 string table 里是明文）。
+          if command -v dtc >/dev/null 2>&1; then
+            DTS_TXT=$(dtc -I dtb -O dts "$DTB" 2>/dev/null)
+          else
+            echo "::warning::runner 无 dtc，改用 strings 查节点"
+            DTS_TXT=$(strings "$DTB")
+          fi
           for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac"; do
             if printf '%s' "$DTS_TXT" | grep -q "$node"; then
               echo "  OK   DTB 含 $node"

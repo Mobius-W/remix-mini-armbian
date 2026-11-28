@@ -109,9 +109,37 @@ def main():
         'drivers/net/phy/xpowers/acx00.h': fetch(PHY_COMMIT, 'drivers/net/phy/xpowers/acx00.h'),
         'drivers/net/phy/xpowers/Makefile': fetch(PHY_COMMIT, 'drivers/net/phy/xpowers/Makefile'),
     }
-    # 安全检查：初版必须是 devm_kzalloc（6.18 兼容），不能是 _obj
-    if 'devm_kzalloc_obj' in phy_files['drivers/net/phy/xpowers/acx00.c']:
+    # ---- 6.18 兼容性清洗 ----
+    # 初版源码（6cc2fbce）已用 devm_kzalloc（无 _obj），但后续主线给
+    # struct phy_driver 加了 disable_autonomous_eee 成员（6.19+ 才有），
+    # 初版里已引用。6.18 的 phy.h 没有该成员 => 编译报
+    # "'struct phy_driver' has no member named 'disable_autonomous_eee'"。
+    # 该函数只服务这个成员（关闭 EEE），6.18 下不启用 EEE，删掉函数+赋值即可。
+    acx = phy_files['drivers/net/phy/xpowers/acx00.c']
+    if 'devm_kzalloc_obj' in acx:
         sys.exit('ERROR: 拉到的 PHY 源码含 devm_kzalloc_obj，6.18 不兼容')
+    eee_fn = '''static int acx00_ephy_disable_autonomous_eee(struct phy_device *phydev)
+{
+	struct acx00_ephy_priv *priv = phydev->priv;
+	int ret;
+
+	mutex_lock(&priv->state_lock);
+	ret = phy_modify_paged(phydev, ACX00_PAGE_1,
+			       ACX00_PAGE1_INTELLIGENT_EEE_CONTROL_REG,
+			       ACX00_PAGE1_INTELLIGENT_EEE_ENABLE, 0);
+	mutex_unlock(&priv->state_lock);
+
+	return ret;
+}
+
+'''
+    if eee_fn in acx:
+        acx = acx.replace(eee_fn, '')
+        acx = acx.replace('\t\t.disable_autonomous_eee = acx00_ephy_disable_autonomous_eee,\n', '')
+        phy_files['drivers/net/phy/xpowers/acx00.c'] = acx
+        print('  OK: 移除 disable_autonomous_eee（6.18 phy_driver 无此成员）')
+    elif 'disable_autonomous_eee' in acx:
+        sys.exit('ERROR: acx00.c 含 disable_autonomous_eee 但函数体未匹配，需人工检查')
     print('  OK: 初版用 devm_kzalloc，6.18 兼容')
 
     # ---- 0001: MFD ----

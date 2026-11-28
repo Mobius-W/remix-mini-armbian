@@ -10,7 +10,7 @@ diff --git a/drivers/net/phy/xpowers/acx00.c b/drivers/net/phy/xpowers/acx00.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/net/phy/xpowers/acx00.c
-@@ -0,0 +1,633 @@
+@@ -0,0 +1,618 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * X-Powers AC200/AC300 Ethernet PHY driver
@@ -305,20 +305,6 @@ new file mode 100644
 +
 +out_put_node:
 +	of_node_put(package_node);
-+	return ret;
-+}
-+
-+static int acx00_ephy_disable_autonomous_eee(struct phy_device *phydev)
-+{
-+	struct acx00_ephy_priv *priv = phydev->priv;
-+	int ret;
-+
-+	mutex_lock(&priv->state_lock);
-+	ret = phy_modify_paged(phydev, ACX00_PAGE_1,
-+			       ACX00_PAGE1_INTELLIGENT_EEE_CONTROL_REG,
-+			       ACX00_PAGE1_INTELLIGENT_EEE_ENABLE, 0);
-+	mutex_unlock(&priv->state_lock);
-+
 +	return ret;
 +}
 +
@@ -628,7 +614,6 @@ new file mode 100644
 +		.write_page = acx00_ephy_write_page,
 +		.soft_reset = acx00_ephy_soft_reset,
 +		.config_init = acx00_ephy_config_init,
-+		.disable_autonomous_eee = acx00_ephy_disable_autonomous_eee,
 +		.suspend = acx00_ephy_suspend,
 +		.resume = acx00_ephy_resume,
 +	},
