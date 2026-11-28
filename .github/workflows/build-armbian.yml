@@ -146,6 +146,23 @@ jobs:
       # ---------- 5. 产物自检 ----------
       # 硬校验以太网驱动符号与 .ko，防止 scripts/config 塞进去的依赖不满足
       # 被 Kconfig 静默丢弃（RK3399-MID 的教训）。
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find build/output/images -maxdepth 1 -type f -exec cp -a {} out/ \; || true
+          find build/output/debs -maxdepth 2 -type f -name '*.deb' -exec cp -a {} out/ \; || true
+          echo "=== out/ ==="
+          ls -la out/
+          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armbian-remix-mini-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Verify artifacts
         run: |
           set -euo pipefail
@@ -153,11 +170,15 @@ jobs:
           echo "=== output/images ==="
           ls -la output/images/ || true
           echo
-          KDEB=$(ls output/debs/linux-image-current-sunxi_*.deb 2>/dev/null | head -1 || true)
+          # family 是 sunxi64（arm64），包名 linux-image-current-sunxi64_*.deb；
+          # 用通配匹配，不限定具体 family 字符串（2026-11-28 教训：写死 sunxi
+          # 导致 Build 已成功但 Verify 误报失败，run 46163359805）。
+          KDEB=$(ls output/debs/linux-image-current-*.deb 2>/dev/null | head -1 || true)
           if [ -z "$KDEB" ]; then
-            echo "::error::没找到 linux-image-current-sunxi deb"
+            echo "::error::没找到 linux-image-current-* deb（output/debs 列表见上）"
             exit 1
           fi
+          echo "--- 内核 deb: $KDEB"
           mkdir -p kpkg && dpkg-deb -x "$KDEB" kpkg
           KCFG=$(find kpkg -name 'config-6.18*' | head -1 || true)
           [ -n "$KCFG" ] || { echo "::error::内核 deb 里没有 config-6.18*"; exit 1; }
@@ -176,7 +197,9 @@ jobs:
               net_fail=1
             fi
           done
-          for ko in ac200.ko xpowers-acx00.ko rtl8723bs.ko; do
+          # rtl8723bs 驱动实际产出的 ko 名是 r8723bs.ko（不是 rtl8723bs.ko）。
+          # 用宽松匹配 *8723bs*.ko 兼容两种命名。
+          for ko in ac200.ko xpowers-acx00.ko '*8723bs*.ko'; do
             if find kpkg -name "$ko" | grep -q .; then
               echo "  OK   $ko 存在"
             else
@@ -225,19 +248,3 @@ jobs:
           [ "$net_fail" = "0" ] || exit 1
 
       # ---------- 6. 产物收集 ----------
-      - name: Collect artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          find build/output/images -maxdepth 1 -type f -exec cp -a {} out/ \; || true
-          find build/output/debs -maxdepth 2 -type f -name '*.deb' -exec cp -a {} out/ \; || true
-          echo "=== out/ ==="
-          ls -la out/
-          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: armbian-remix-mini-${{ github.run_number }}
-          path: out/*
-          if-no-files-found: error
-          retention-days: 30
