@@ -1,0 +1,221 @@
+name: Build Armbian image (Jide Remix Mini, AC200 ethernet)
+
+# 在 GitHub Actions 上用官方 armbian/build 源码编译 Remix Mini 的完整 Armbian 镜像。
+# 方法论完全对齐 rk3399-mid-linux 的成功路径：
+#   官方 build + 官方 os + 本仓库 userpatches（板配置 / DTS / AC200 驱动 backport）
+# 目标：以太网（X-Powers AC200）在 mainline 6.18 下可驱动。
+#
+# 板级配置：armbian/userpatches/config/boards/remix-mini-pc.csc
+# 驱动 backport：armbian/userpatches/kernel/archive/sunxi-6.18/00{01,02}-*.patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "用户空间发行版"
+        required: false
+        default: "trixie"
+        type: choice
+        options: [trixie, noble, bookworm]
+      desktop:
+        description: "构建桌面版（默认 minimal CLI）"
+        required: false
+        default: false
+        type: boolean
+  push:
+    paths:
+      - "armbian/**"
+      - ".github/workflows/build-armbian.yml"
+    branches: [main]
+
+concurrency:
+  group: armbian-remix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Armbian Remix Mini (${{ inputs.release || 'trixie' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      # ---------- 1. 三方源码 ----------
+      - name: Checkout this repo (customisations)
+        uses: actions/checkout@v4
+        with:
+          path: custom
+          fetch-depth: 1
+
+      - name: Checkout Armbian build framework
+        uses: actions/checkout@v4
+        with:
+          repository: armbian/build
+          ref: main
+          path: build
+          fetch-depth: 1
+
+      - name: Checkout Armbian os (userspace / packages)
+        uses: actions/checkout@v4
+        with:
+          repository: armbian/os
+          path: os
+          fetch-depth: 1
+
+      # ---------- 2. 拼 userpatches ----------
+      - name: Prepare userpatches
+        run: |
+          set -euo pipefail
+          mkdir -pv build/userpatches
+          if [ -d os/userpatches ]; then
+            rsync -a os/userpatches/ build/userpatches/
+          fi
+          rsync -a custom/armbian/userpatches/ build/userpatches/
+          echo "=== userpatches 清单 ==="
+          find build/userpatches -type f | sort
+          echo
+          echo "=== 板级配置 ==="
+          head -30 build/userpatches/config/boards/remix-mini-pc.csc
+
+      # ---------- 3. 主机依赖 ----------
+      - name: Install build requirements
+        run: |
+          set -euo pipefail
+          cd build
+          sudo ./compile.sh requirements
+          sudo chown -R "$USER:$USER" .
+
+      # ---------- 3.5 构建前预检（早失败）----------
+      # 用与构建完全相同的内核版本，在最小源码树上按序号 git apply 全部
+      # userpatches kernel/archive patch。任一失配立即失败，避免像 RK3399-MID
+      # 2026-11-17 那样等到编译第 8 分钟才暴露 hunk 失配。
+      - name: Preflight - verify kernel patches apply in order
+        run: |
+          set -euo pipefail
+          KVER=6.18.64
+          TREE="$RUNNER_TEMP/kpreflight"
+          mkdir -p "$TREE/drivers/mfd" "$TREE/drivers/net/phy"
+          BASE="https://raw.githubusercontent.com/gregkh/linux/v${KVER}"
+          curl -fsSL "$BASE/drivers/mfd/Kconfig"      -o "$TREE/drivers/mfd/Kconfig"
+          curl -fsSL "$BASE/drivers/mfd/Makefile"     -o "$TREE/drivers/mfd/Makefile"
+          curl -fsSL "$BASE/drivers/net/phy/Kconfig"  -o "$TREE/drivers/net/phy/Kconfig"
+          curl -fsSL "$BASE/drivers/net/phy/Makefile" -o "$TREE/drivers/net/phy/Makefile"
+          git -C "$TREE" init -q
+          git -C "$TREE" add -A
+          git -C "$TREE" -c user.email=a@b -c user.name=ci commit -qm base
+          echo "=== applying userpatches SEQUENTIALLY onto linux v${KVER} ==="
+          # 逐个真正 apply（累积到工作树），不能用 --check 独立检查：
+          # 历史 bug 正是"单独 apply 都 OK、顺序 apply 第二个 hunk 失配"。
+          for p in build/userpatches/kernel/archive/sunxi-6.18/*.patch; do
+            echo "--- $(basename "$p")"
+            git -C "$TREE" apply "$GITHUB_WORKSPACE/$p"
+          done
+          echo "All kernel userpatches applied cleanly, in order."
+
+      # ---------- 4. 编译 ----------
+      - name: Build Armbian image
+        run: |
+          set -euo pipefail
+          cd build
+          ./compile.sh build \
+            BOARD=remix-mini-pc \
+            BRANCH=current \
+            RELEASE="${{ inputs.release || 'trixie' }}" \
+            BUILD_DESKTOP="${{ inputs.desktop && 'yes' || 'no' }}" \
+            BUILD_MINIMAL="${{ inputs.desktop && 'no' || 'yes' }}" \
+            KERNELBRANCH=tag:v6.18.64 \
+            KERNEL_CONFIGURE=no \
+            COMPRESS_OUTPUTIMAGE=img \
+            SHARE_LOG=yes \
+            EXPERT=yes
+
+      # ---------- 5. 产物自检 ----------
+      # 硬校验以太网驱动符号与 .ko，防止 scripts/config 塞进去的依赖不满足
+      # 被 Kconfig 静默丢弃（RK3399-MID 的教训）。
+      - name: Verify artifacts
+        run: |
+          set -euo pipefail
+          cd build
+          echo "=== output/images ==="
+          ls -la output/images/ || true
+          echo
+          KDEB=$(ls output/debs/linux-image-current-sunxi_*.deb 2>/dev/null | head -1 || true)
+          if [ -z "$KDEB" ]; then
+            echo "::error::没找到 linux-image-current-sunxi deb"
+            exit 1
+          fi
+          mkdir -p kpkg && dpkg-deb -x "$KDEB" kpkg
+          KCFG=$(find kpkg -name 'config-6.18*' | head -1 || true)
+          [ -n "$KCFG" ] || { echo "::error::内核 deb 里没有 config-6.18*"; exit 1; }
+          echo "--- 使用 $KCFG"
+          # 联网双保险：以太网(AC200)+WiFi(rtl8723bs) 至少其一，实际上两个都要在。
+          # STMMAC/DWMAC_SUN8I 是 A64 GMAC glue（Armbian sunxi64 config 自带）。
+          net_fail=0
+          for want in \
+              CONFIG_MFD_AC200=m CONFIG_XPOWERS_ACX00_PHY=m \
+              CONFIG_STMMAC_ETH=y CONFIG_DWMAC_SUN8I=m \
+              CONFIG_RTL8723BS=m CONFIG_CFG80211=m CONFIG_MAC80211=m; do
+            if grep -qx "$want" "$KCFG"; then
+              echo "  OK   $want"
+            else
+              echo "::error::内核配置缺 $want（实际：$(grep -E "^#? ?${want%%=*}" "$KCFG" | head -1 || echo 符号不存在)）"
+              net_fail=1
+            fi
+          done
+          for ko in ac200.ko xpowers-acx00.ko rtl8723bs.ko; do
+            if find kpkg -name "$ko" | grep -q .; then
+              echo "  OK   $ko 存在"
+            else
+              echo "::error::没产出 $ko，AC200/r8723bs 驱动未编（SSH 联网无保障）"
+              net_fail=1
+            fi
+          done
+          [ "$net_fail" = "0" ] || exit 1
+
+          IMG=$(ls output/images/*.img 2>/dev/null | head -1 || true)
+          [ -n "$IMG" ] || { echo "::error::output/images 下没有 .img"; exit 1; }
+          echo "=== $IMG 头部 ==="
+          python3 - "$IMG" <<'PY'
+          import sys, os
+          p=sys.argv[1]; f=open(p,'rb')
+          for lba,name in [(0,'MBR'),(1,'LBA1'),(16,'8KiB 引导位(TOC0/eGON)')]:
+              f.seek(lba*512); d=f.read(16)
+              print(f"  LBA {lba:>3} {name:<24} {d.hex(' ')}")
+          print(f"  image size = {os.path.getsize(p)/1048576:.1f} MiB")
+          PY
+
+          # DTB 节点硬校验：从编译产物里反编译，确认 AC200/EMAC 节点真的进了 dtb。
+          echo "=== DTB 节点校验 ==="
+          DTB=$(find kpkg -name 'sun50i-h64-remix-mini-pc.dtb' | head -1 || true)
+          if [ -z "$DTB" ]; then
+            echo "::error::内核 deb 里没有 sun50i-h64-remix-mini-pc.dtb（BOOT_FDT_FILE 未生效？）"
+            exit 1
+          fi
+          echo "--- 使用 $DTB"
+          DTS_TXT=$(dtc -I dtb -O dts "$DTB" 2>/dev/null)
+          for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac"; do
+            if printf '%s' "$DTS_TXT" | grep -q "$node"; then
+              echo "  OK   DTB 含 $node"
+            else
+              echo "::error::DTB 缺节点 $node（以太网将不可用）"
+              net_fail=1
+            fi
+          done
+          [ "$net_fail" = "0" ] || exit 1
+
+      # ---------- 6. 产物收集 ----------
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find build/output/images -maxdepth 1 -type f -exec cp -a {} out/ \; || true
+          find build/output/debs -maxdepth 2 -type f -name '*.deb' -exec cp -a {} out/ \; || true
+          echo "=== out/ ==="
+          ls -la out/
+          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armbian-remix-mini-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
