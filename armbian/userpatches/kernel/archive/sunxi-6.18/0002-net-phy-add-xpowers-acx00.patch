@@ -1396,12 +1396,10 @@ new file mode 100644
 +# SPDX-License-Identifier: GPL-2.0
 +xpowers-acx00-y := acx00.o ac200.o ac300.o
 +obj-$(CONFIG_XPOWERS_ACX00_PHY) += xpowers-acx00.o
+diff --git a/drivers/net/phy/Kconfig b/drivers/net/phy/Kconfig
 --- a/drivers/net/phy/Kconfig
 +++ b/drivers/net/phy/Kconfig
-@@ -462,6 +462,14 @@
- 	help
- 	  Currently supports the vsc8244
- 
+@@ -1,1 +1,9 @@
 +config XPOWERS_ACX00_PHY
 +	tristate "X-Powers AC200/AC300 Ethernet PHY"
 +	depends on COMMON_CLK && NVMEM && OF_MDIO && REGULATOR
@@ -1410,15 +1408,12 @@ new file mode 100644
 +	  Enable the Fast Ethernet PHY driver for X-Powers AC200/AC300
 +	  companion ICs (e.g. Jide Remix Mini).
 +
- config XILINX_GMII2RGMII
- 	tristate "Xilinx GMII2RGMII converter driver"
- 	help
+ # SPDX-License-Identifier: GPL-2.0-only
+diff --git a/drivers/net/phy/Makefile b/drivers/net/phy/Makefile
 --- a/drivers/net/phy/Makefile
 +++ b/drivers/net/phy/Makefile
-@@ -98,3 +98,4 @@
- obj-$(CONFIG_TERANETICS_PHY)	+= teranetics.o
- obj-$(CONFIG_VITESSE_PHY)	+= vitesse.o
- obj-$(CONFIG_XILINX_GMII2RGMII) += xilinx_gmii2rgmii.o
+@@ -1,1 +1,2 @@
 +obj-$(CONFIG_XPOWERS_ACX00_PHY) += xpowers/
+ # SPDX-License-Identifier: GPL-2.0
 -- 
 2.49.0

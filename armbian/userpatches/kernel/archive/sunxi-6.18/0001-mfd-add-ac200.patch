@@ -232,13 +232,10 @@ new file mode 100644
 +MODULE_AUTHOR("James Hilliard <james.hilliard1@gmail.com>");
 +MODULE_DESCRIPTION("X-Powers AC200 Core driver");
 +MODULE_LICENSE("GPL");
+diff --git a/drivers/mfd/Kconfig b/drivers/mfd/Kconfig
 --- a/drivers/mfd/Kconfig
 +++ b/drivers/mfd/Kconfig
-@@ -203,6 +203,15 @@
- 	  IC.
- 	  This driver include only the core APIs. You have to select individual
- 	  components like codecs or RTC under the corresponding menus.
-+
+@@ -1,1 +1,10 @@
 +config MFD_AC200
 +	tristate "X-Powers AC200"
 +	depends on COMMON_CLK && I2C && OF
@@ -247,18 +244,13 @@ new file mode 100644
 +	help
 +	  Support for the X-Powers AC200 mixed-signal companion IC,
 +	  including its Ethernet PHY control registers.
- 
- config MFD_AXP20X
- 	tristate
++
+ # SPDX-License-Identifier: GPL-2.0-only
+diff --git a/drivers/mfd/Makefile b/drivers/mfd/Makefile
 --- a/drivers/mfd/Makefile
 +++ b/drivers/mfd/Makefile
-@@ -149,6 +149,7 @@
- obj-$(CONFIG_MFD_DA9052_I2C)	+= da9052-i2c.o
- 
- obj-$(CONFIG_MFD_AC100)		+= ac100.o
+@@ -1,1 +1,2 @@
 +obj-$(CONFIG_MFD_AC200)	+= ac200.o
- obj-$(CONFIG_MFD_AXP20X)	+= axp20x.o
- obj-$(CONFIG_MFD_AXP20X_I2C)	+= axp20x-i2c.o
- obj-$(CONFIG_MFD_AXP20X_RSB)	+= axp20x-rsb.o
+ # SPDX-License-Identifier: GPL-2.0
 -- 
 2.49.0

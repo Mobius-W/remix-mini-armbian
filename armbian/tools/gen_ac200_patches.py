@@ -69,8 +69,30 @@ def diff_new(path, content):
     return '\n'.join(out) + '\n'
 
 
+def diff_prepend(path, lines):
+    """在文件首行(SPDX)之前插入新行的标准上下文 hunk。
+
+    格式 `@@ -1,1 +1,1+N @@` + 首行作上下文 —— git apply 和 GNU patch 都接受。
+    只依赖 SPDX 第一行（Linux 6.x 全树统一，极稳定），不依赖中间那些会被
+    Armbian 官方 patch 改动的行。
+
+    2026-11-28 CI 教训：
+      - n=3 上下文 diff_mod -> Makefile hunk 在 Armbian 树失配，Build 失败；
+      - `@@ -1,0 +1,N @@` 纯插入 -> GNU patch 接受但 git apply 拒绝，preflight 失败；
+      - 最终方案：SPDX 首行作上下文的标准 hunk，两者都过。
+    """
+    first = fetch(STABLE_REF, path).splitlines()[0]
+    out = [f'diff --git a/{path} b/{path}',
+           f'--- a/{path}',
+           f'+++ b/{path}',
+           f'@@ -1,1 +1,{1 + len(lines)} @@']
+    out += ['+' + ln for ln in lines]
+    out += [' ' + first]
+    return '\n'.join(out) + '\n'
+
+
 def diff_mod(path, old, new):
-    """用 difflib 生成 unified diff（Armbian git apply 可识别）。"""
+    """保留兼容：n=3 unified diff（新驱动文件仍在用不到，历史留用）。"""
     import difflib
     d = difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                             fromfile='a/' + path, tofile='b/' + path, n=3)
@@ -93,25 +115,20 @@ def main():
     print('  OK: 初版用 devm_kzalloc，6.18 兼容')
 
     # ---- 0001: MFD ----
-    mfd_kc_old = fetch(STABLE_REF, 'drivers/mfd/Kconfig')
-    mfd_mk_old = fetch(STABLE_REF, 'drivers/mfd/Makefile')
-    mfd_kc_new = mfd_kc_old.replace(
-        'config MFD_AXP20X\n',
-        'config MFD_AC200\n'
-        '\ttristate "X-Powers AC200"\n'
-        '\tdepends on COMMON_CLK && I2C && OF\n'
-        '\tselect MFD_CORE\n'
-        '\tselect REGMAP_I2C\n'
-        '\thelp\n'
-        '\t  Support for the X-Powers AC200 mixed-signal companion IC,\n'
-        '\t  including its Ethernet PHY control registers.\n\n'
-        'config MFD_AXP20X\n', 1)
-    assert mfd_kc_new != mfd_kc_old, 'MFD Kconfig anchor not found'
-    mfd_mk_new = mfd_mk_old.replace('obj-$(CONFIG_MFD_AXP20X)',
-                                    'obj-$(CONFIG_MFD_AC200)\t+= ac200.o\nobj-$(CONFIG_MFD_AXP20X)', 1)
-    if mfd_mk_new == mfd_mk_old:
-        # 退而求其次：追加到文件尾
-        mfd_mk_new = mfd_mk_old.rstrip() + '\nobj-$(CONFIG_MFD_AC200)\t+= ac200.o\n'
+    # Kconfig/Makefile 修改一律用「纯插入文件头部」hunk，不依赖邻近行
+    # （Armbian 内核树经过官方 patch 处理后行号/顺序与裸 gregkh 树不同）。
+    mfd_kc_lines = [
+        'config MFD_AC200',
+        '\ttristate "X-Powers AC200"',
+        '\tdepends on COMMON_CLK && I2C && OF',
+        '\tselect MFD_CORE',
+        '\tselect REGMAP_I2C',
+        '\thelp',
+        '\t  Support for the X-Powers AC200 mixed-signal companion IC,',
+        '\t  including its Ethernet PHY control registers.',
+        '',
+    ]
+    mfd_mk_lines = ['obj-$(CONFIG_MFD_AC200)\t+= ac200.o']
 
     p1 = 'From 1d53aa3f574b Mon Sep 17 00:00:00 2001\n' \
          'Subject: [PATCH] mfd: ac200: Add X-Powers AC200 support (backport to 6.18)\n\n' \
@@ -119,33 +136,24 @@ def main():
          'Provides regmap access to the AC200 companion IC so the new EPHY\n' \
          'driver can read calibration eFuse and deassert chip reset.\n\n'
     p1 += diff_new('drivers/mfd/ac200.c', mfd_c)
-    p1 += diff_mod('drivers/mfd/Kconfig', mfd_kc_old, mfd_kc_new)
-    p1 += diff_mod('drivers/mfd/Makefile', mfd_mk_old, mfd_mk_new)
+    p1 += diff_prepend('drivers/mfd/Kconfig', mfd_kc_lines)
+    p1 += diff_prepend('drivers/mfd/Makefile', mfd_mk_lines)
     p1 += '-- \n2.49.0\n'
     write(os.path.join(OUT, '0001-mfd-add-ac200.patch'), p1)
 
     # ---- 0002: PHY ----
-    phy_kc_old = fetch(STABLE_REF, 'drivers/net/phy/Kconfig')
-    phy_mk_old = fetch(STABLE_REF, 'drivers/net/phy/Makefile')
-    phy_kc_new = phy_kc_old.replace(
-        'config XILINX_GMII2RGMII\n',
-        'config XPOWERS_ACX00_PHY\n'
-        '\ttristate "X-Powers AC200/AC300 Ethernet PHY"\n'
-        '\tdepends on COMMON_CLK && NVMEM && OF_MDIO && REGULATOR\n'
-        '\tselect PHY_PACKAGE\n'
-        '\thelp\n'
-        '\t  Enable the Fast Ethernet PHY driver for X-Powers AC200/AC300\n'
-        '\t  companion ICs (e.g. Jide Remix Mini).\n\n'
-        'config XILINX_GMII2RGMII\n', 1)
-    if phy_kc_new == phy_kc_old:
-        phy_kc_new = phy_kc_old.rstrip() + '\n\n' \
-            'config XPOWERS_ACX00_PHY\n' \
-            '\ttristate "X-Powers AC200/AC300 Ethernet PHY"\n' \
-            '\tdepends on COMMON_CLK && NVMEM && OF_MDIO && REGULATOR\n' \
-            '\tselect PHY_PACKAGE\n' \
-            '\thelp\n' \
-            '\t  Enable the Fast Ethernet PHY driver for X-Powers AC200/AC300.\n'
-    phy_mk_new = phy_mk_old.rstrip() + '\nobj-$(CONFIG_XPOWERS_ACX00_PHY) += xpowers/\n'
+    # 同样用纯插入文件头部 hunk，避免 Armbian 内核树上下文失配。
+    phy_kc_lines = [
+        'config XPOWERS_ACX00_PHY',
+        '\ttristate "X-Powers AC200/AC300 Ethernet PHY"',
+        '\tdepends on COMMON_CLK && NVMEM && OF_MDIO && REGULATOR',
+        '\tselect PHY_PACKAGE',
+        '\thelp',
+        '\t  Enable the Fast Ethernet PHY driver for X-Powers AC200/AC300',
+        '\t  companion ICs (e.g. Jide Remix Mini).',
+        '',
+    ]
+    phy_mk_lines = ['obj-$(CONFIG_XPOWERS_ACX00_PHY) += xpowers/']
 
     p2 = 'From 6cc2fbceb49b Mon Sep 17 00:00:00 2001\n' \
          'Subject: [PATCH] net: phy: add X-Powers AC200/AC300 EPHY driver (backport to 6.18)\n\n' \
@@ -155,8 +163,8 @@ def main():
          'an x-powers,ac200 phandle pointing at the MFD device.\n\n'
     for path, content in phy_files.items():
         p2 += diff_new(path, content)
-    p2 += diff_mod('drivers/net/phy/Kconfig', phy_kc_old, phy_kc_new)
-    p2 += diff_mod('drivers/net/phy/Makefile', phy_mk_old, phy_mk_new)
+    p2 += diff_prepend('drivers/net/phy/Kconfig', phy_kc_lines)
+    p2 += diff_prepend('drivers/net/phy/Makefile', phy_mk_lines)
     p2 += '-- \n2.49.0\n'
     write(os.path.join(OUT, '0002-net-phy-add-xpowers-acx00.patch'), p2)
 
