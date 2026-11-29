@@ -9,8 +9,8 @@
 #include <dt-bindings/gpio/gpio.h>
 
 / {
-	model = "Remix Mini PC";
-	compatible = "jide,remix-mini-pc", "allwinner,sun50i-h64",
+	model = "Remix mini";
+	compatible = "remix,remix-mini", "allwinner,sun50i-h64",
 		     "allwinner,sun50i-a64";
 
 	aliases {
@@ -113,19 +113,19 @@
 };
 
 /*
- * X-Powers AC200 (fast ethernet PHY + RTC/TVE/codec) @ I2C0 0x34.
+ * X-Powers AC200 (fast ethernet PHY + RTC/TVE/codec) @ I2C0 0x10.
  * New mainline MFD/PHY driver (2026-09): compatible "x-powers,ac200".
  * Input clock is on-board 24 MHz crystal -> osc24M (24/27MHz both supported,
  * driver picks EPHY clock selector from the clock rate).
  */
 &i2c0 {
-	ac200: ac200@34 {
+	ac200: ac200@10 {
 		compatible = "x-powers,ac200";
-		reg = <0x34>;
+		reg = <0x10>;
 		clocks = <&osc24M>;
 		clock-names = "rclk";
 		#sound-dai-cells = <0>;
-		/* INTB not connected on Remix Mini -- driver uses noirq cells. */
+		/* INTB not connected on Remix mini -- driver uses noirq cells. */
 		status = "okay";
 	};
 };
@@ -380,9 +380,15 @@
  */
 &emac {
 	pinctrl-names = "default";
-	pinctrl-0 = <&rgmii_pins>;
+	pinctrl-0 = <&rmii_pins>;
 	phy-mode = "rmii";
 	phy-handle = <&ac200_ephy>;
+	/*
+	 * The H616-family SID workaround sees zero SID bytes on this board and
+	 * otherwise defers forever. Keep the fixed address derived from the
+	 * Wi-Fi MAC (58:63:56:da:56:63) for stable networking.
+	 */
+	mac-address = [58 63 56 da 56 64];
 	status = "okay";
 };
 

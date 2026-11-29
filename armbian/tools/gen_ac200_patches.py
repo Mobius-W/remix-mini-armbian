@@ -178,7 +178,7 @@ def main():
         '\tselect PHY_PACKAGE',
         '\thelp',
         '\t  Enable the Fast Ethernet PHY driver for X-Powers AC200/AC300',
-        '\t  companion ICs (e.g. Jide Remix Mini).',
+        '\t  companion ICs (e.g. Remix mini).',
         '',
     ]
     phy_mk_lines = ['obj-$(CONFIG_XPOWERS_ACX00_PHY) += xpowers/']

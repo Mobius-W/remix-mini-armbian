@@ -1,7 +1,7 @@
-# Remix Mini Armbian 自建打包工程（以太网 AC200 可驱动）
+# Remix mini Armbian 自建打包工程（以太网 AC200 可驱动）
 
 > 目标：用 **3399mid 的成功方法论**（官方 armbian/build + 自建 userpatches + GitHub Actions）
-> 打包一份 Remix Mini 可用的**最新 Armbian 固件**，让板载 X-Powers AC200 百兆网卡真正驱动起来。
+> 打包一份 Remix mini 可用的**最新 Armbian 固件**，让板载 X-Powers AC200 百兆网卡真正驱动起来。
 >
 > 状态（2026-11-28）：工程已建、**本地预检全 PASS**（补丁按序 apply + DTS 编译），尚未跑 CI 实编。
 
@@ -14,13 +14,13 @@ rk3399-mid 在 GitHub 上成功打包过一次 Armbian，关键点：
 | 成功要素 | 3399mid 做法 | 本工程沿用 |
 |---|---|---|
 | 不 fork armbian/build | 三方 checkout（build + os + 本仓库），拼 userpatches | ✅ 同构 |
-| 板级 DTS 自己写 | `userpatches/.../dt/rk3399-mid.dts` | ✅ `dt_64/sun50i-h64-remix-mini-pc.dts`（目录名必须是 dt_64） |
+| 板级 DTS 自己写 | `userpatches/.../dt/rk3399-mid.dts` | ✅ `dt_64/sun50i-h64-remix-mini.dts`（目录名必须是 dt_64） |
 | 驱动自己适配 | 两个 kernel patch（es7243 / imx307） | ✅ 两个 AC200 backport patch |
 | 增量开内核符号 | `custom_kernel_config__*` hook | ✅ `custom_kernel_config__remix_ac200` |
 | 编译前预检 | 按顺序 `git apply` 所有 patch | ✅ workflow 的 Preflight step + 本地 `tools/preflight.sh` |
 | 产物硬校验 | 校验 .config + .ko 是否真编出 | ✅ 校验 `MFD_AC200` / `XPOWERS_ACX00_PHY` + `ac200.ko` |
 
-**这两点（自建 DTS + 自适配驱动）是前提**，不是可选项——Remix Mini 的以太网在官方镜像里是 disabled 的，只有自己写 DTS + backport 驱动才能驱动。
+**这两点（自建 DTS + 自适配驱动）是前提**，不是可选项——Remix mini 的以太网在官方镜像里是 disabled 的，只有自己写 DTS + backport 驱动才能驱动。
 
 ---
 
@@ -46,7 +46,7 @@ dwmac-sun8i 1c30000.ethernet: EMAC reset timeout     → -110
 | 无 SID cell 时读 AC200 **内部 eFuse** 拿校准值 | `xpowers/ac200.c: ac200_ephy_ctl_create()` | 修 `-ENOENT` |
 | 时钟速率 24 或 27 MHz 由 binding 指定，驱动按 rate 选 EPHY 时钟 | 同上 `switch(clk_rate)` | Remix 板载晶振 24 MHz 有明确支持 |
 
-新驱动已在 H616 板实测 100 Mbps full-duplex + 双向流量 + ping（主线 commit 说明），未在 Remix Mini 验证——但三个卡点全部对症。
+新驱动已在 H616 板实测 100 Mbps full-duplex + 双向流量 + ping（主线 commit 说明），未在 Remix mini 验证——但三个卡点全部对症。
 
 ### 2.3 内核版本选择
 
@@ -61,11 +61,11 @@ dwmac-sun8i 1c30000.ethernet: EMAC reset timeout     → -110
 ```
 armbian/
 ├── userpatches/
-│   ├── config/boards/remix-mini-pc.csc          # 板配置（sun50iw1 family + custom_kernel_config hook）
+│   ├── config/boards/remix-mini.csc          # 板配置（sun50iw1 family + custom_kernel_config hook）
 │   ├── kernel/archive/sunxi-6.18/
 │   │   ├── 0001-mfd-add-ac200.patch             # MFD 驱动 backport（主线 1d53aa3f）
 │   │   ├── 0002-net-phy-add-xpowers-acx00.patch # PHY 驱动 backport（主线 6cc2fbce）
-│   │   └── dt_64/sun50i-h64-remix-mini-pc.dts   # 主线 DTS + AC200/EMAC/PHY package 节点（dt_64 才会被复制）
+│   │   └── dt_64/sun50i-h64-remix-mini.dts   # 主线 DTS + AC200/EMAC/PHY package 节点（dt_64 才会被复制）
 │   └── u-boot/v2026.10/                         # TOC0 引导相关（见 docs）
 ├── tools/
 │   ├── gen_ac200_patches.py                     # 从主线 commit 重新生成两个 patch
@@ -131,7 +131,7 @@ bash armbian/tools/preflight.sh
 
 ### 5.2 CI 打包
 
-在 GitHub 仓库手动触发 `Build Armbian image (Jide Remix Mini, AC200 ethernet)` workflow，
+在 GitHub 仓库手动触发 `Build Armbian image (Remix mini, AC200 ethernet)` workflow，
 或 push 到 `armbian/**` 自动触发。产物在 Actions artifact：`armbian-remix-mini-<run>`。
 
 CI 会硬校验：`.config` 里 `CONFIG_MFD_AC200=m` / `CONFIG_XPOWERS_ACX00_PHY=m` / `CONFIG_STMMAC_ETH=y`，
@@ -150,7 +150,7 @@ bash armbian/tools/preflight.sh              # 确认能 apply
 
 ## 6. 风险与边界（诚实说明）
 
-1. **未在 Remix Mini 实机验证新驱动**：三个卡点对症，但新驱动只在 H616 验证过。板载晶振到底是 24 还是 27 MHz 需实机确认——DTS 现在用 `osc24M`（24 MHz），若 link 起不来，试把 AC200 节点 `clocks` 接到 27 MHz 源。
+1. **未在 Remix mini 实机验证新驱动**：三个卡点对症，但新驱动只在 H616 验证过。板载晶振到底是 24 还是 27 MHz 需实机确认——DTS 现在用 `osc24M`（24 MHz），若 link 起不来，试把 AC200 节点 `clocks` 接到 27 MHz 源。
 2. **引导链**：Remix 的 BootROM 只认 TOC0 包装的 SPL（8 KiB）。CI 产出的标准 Armbian 镜像用 eGON SPL，写 eMMC 时仍需用已验证的 UMS TOC0 路径（`tools/fel/uboot-ums-toc0.bin` + sector16）。镜像里的 rootfs/DTB/驱动可用，引导件按 `docs/引导说明.md` 处理。
 3. **v1.8 是假 8.1**：不能作为 golden reference（已记入记忆），本工程与它无关。
 4. **不碰 8.1 bootloop 线**：这是 Armbian 打包工程，与 Android 8.1 移植是两条独立线。

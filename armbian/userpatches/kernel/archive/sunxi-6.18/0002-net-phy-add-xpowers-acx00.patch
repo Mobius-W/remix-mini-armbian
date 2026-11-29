@@ -10,7 +10,7 @@ diff --git a/drivers/net/phy/xpowers/acx00.c b/drivers/net/phy/xpowers/acx00.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/net/phy/xpowers/acx00.c
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,623 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * X-Powers AC200/AC300 Ethernet PHY driver
@@ -474,9 +474,14 @@ new file mode 100644
 +
 +	/* Restore the standard EEE policy retained by phylib across resets. */
 +	ret = genphy_c45_an_config_eee_aneg(phydev);
-+	if (ret <= 0)
++	if (ret < 0)
 +		return ret;
 +
++	/*
++	 * A zero EEE result means "unchanged", not "no autonegotiation needed".
++	 * Some MAC reset paths require the PHY reference clock before the MAC
++	 * can be opened, so restart autonegotiation even when EEE did not change.
++	 */
 +	return genphy_restart_aneg(phydev);
 +}
 +
@@ -1391,7 +1396,7 @@ diff --git a/drivers/net/phy/Kconfig b/drivers/net/phy/Kconfig
 +	select PHY_PACKAGE
 +	help
 +	  Enable the Fast Ethernet PHY driver for X-Powers AC200/AC300
-+	  companion ICs (e.g. Jide Remix Mini).
++	  companion ICs (e.g. Remix mini).
 +
  # SPDX-License-Identifier: GPL-2.0-only
 diff --git a/drivers/net/phy/Makefile b/drivers/net/phy/Makefile

@@ -1,4 +1,4 @@
-# Remix Mini (Jide RM1G, Allwinner H64) — Armbian 自建镜像
+# Remix Mini (Remix mini, Allwinner H64) — Armbian 自建镜像
 
 用官方 `armbian/build` + `armbian/os`，本仓库只提供 `userpatches`（板配置 / DTS / 驱动 backport），
 经 GitHub Actions 云端打包。方法论对齐 `rk3399-mid-linux` 的成功路径。
@@ -10,13 +10,13 @@
 
 ## 关键实现
 
-- **板配置** `armbian/userpatches/config/boards/remix-mini-pc.csc`
-  - family `sun50iw1`（H64 与 A64 同 die），`BOOT_FDT_FILE=allwinner/sun50i-h64-remix-mini-pc.dtb`
+- **板配置** `armbian/userpatches/config/boards/remix-mini.csc`
+  - family `sun50iw1`（H64 与 A64 同 die），`BOOT_FDT_FILE=allwinner/sun50i-h64-remix-mini.dtb`
   - `custom_kernel_config__remix_ac200` hook 增量开 `CONFIG_MFD_AC200` + `CONFIG_XPOWERS_ACX00_PHY`
 - **驱动 backport** `armbian/userpatches/kernel/archive/sunxi-6.18/00{01,02}-*.patch`
   - 主线 2026-09 新 AC200 MFD/PHY 驱动（6.18 未合入），由 `tools/gen_ac200_patches.py` 生成
   - 用初版 commit 源码避免 6.18 没有的 `devm_kzalloc_obj` API
-- **DTS** `armbian/userpatches/kernel/archive/sunxi-6.18/dt/sun50i-h64-remix-mini-pc.dts`
+- **DTS** `armbian/userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini.dts`
   - 主线 Remix DTS + AC200@i2c0 0x34 + EMAC(RMII) + mdio/ethernet-phy-package
 - **CI** `.github/workflows/build-armbian.yml`
   - Preflight: 按序 git apply 补丁到 6.18.64 + DTS 编译（用 .66 的 dtc 1.7.2 本地预检）

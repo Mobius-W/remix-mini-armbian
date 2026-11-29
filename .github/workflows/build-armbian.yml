@@ -1,11 +1,11 @@
-name: Build Armbian image (Jide Remix Mini, AC200 ethernet)
+name: Build Armbian image (Remix mini, AC200 ethernet)
 
-# 在 GitHub Actions 上用官方 armbian/build 源码编译 Remix Mini 的完整 Armbian 镜像。
+# 在 GitHub Actions 上用官方 armbian/build 源码编译 Remix mini 的完整 Armbian 镜像。
 # 方法论完全对齐 rk3399-mid-linux 的成功路径：
 #   官方 build + 官方 os + 本仓库 userpatches（板配置 / DTS / AC200 驱动 backport）
 # 目标：以太网（X-Powers AC200）在 mainline 6.18 下可驱动。
 #
-# 板级配置：armbian/userpatches/config/boards/remix-mini-pc.csc
+# 板级配置：armbian/userpatches/config/boards/remix-mini.csc
 # 驱动 backport：armbian/userpatches/kernel/archive/sunxi-6.18/00{01,02}-*.patch
 
 on:
@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   build:
-    name: Armbian Remix Mini (${{ inputs.release || 'trixie' }})
+    name: Armbian Remix mini (${{ inputs.release || 'trixie' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -74,7 +74,7 @@ jobs:
           find build/userpatches -type f | sort
           echo
           echo "=== 板级配置 ==="
-          head -30 build/userpatches/config/boards/remix-mini-pc.csc
+          head -30 build/userpatches/config/boards/remix-mini.csc
           # 硬校验 DTS 落位目录名：Armbian sunxi-6.18 官方 0000.patching_config.yaml
           # 的 dts-directories source 是 dt_64，copy_bare_files 只认这个名字。
           # 放 dt/ 时内核会用主线自带同名 DTS（无 ac200 节点）→ 以太网 probe 不到。
@@ -83,7 +83,7 @@ jobs:
             grep -q 'source: "dt_64"' "$DTCFG" \
               || { echo "::error::官方 patching_config 里没有 dt_64 source，DTS 落位规则变了"; exit 1; }
           fi
-          [ -f build/userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini-pc.dts ] \
+          [ -f build/userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini.dts ] \
             || { echo "::error::DTS 必须在 dt_64/ 目录（不是 dt/），否则不会被复制进内核树"; exit 1; }
           echo "  OK   DTS 落位目录 dt_64/ 正确"
 
@@ -143,7 +143,7 @@ jobs:
           set -euo pipefail
           cd build
           ./compile.sh build \
-            BOARD=remix-mini-pc \
+            BOARD=remix-mini \
             BRANCH=current \
             RELEASE="${{ inputs.release || 'trixie' }}" \
             BUILD_DESKTOP="${{ inputs.desktop && 'yes' || 'no' }}" \
@@ -234,9 +234,9 @@ jobs:
 
           # DTB 节点硬校验：从编译产物里反编译，确认 AC200/EMAC 节点真的进了 dtb。
           echo "=== DTB 节点校验 ==="
-          DTB=$(find kpkg -name 'sun50i-h64-remix-mini-pc.dtb' | head -1 || true)
+          DTB=$(find kpkg -name 'sun50i-h64-remix-mini.dtb' | head -1 || true)
           if [ -z "$DTB" ]; then
-            echo "::error::内核 deb 里没有 sun50i-h64-remix-mini-pc.dtb（BOOT_FDT_FILE 未生效？）"
+            echo "::error::内核 deb 里没有 sun50i-h64-remix-mini.dtb（BOOT_FDT_FILE 未生效？）"
             exit 1
           fi
           echo "--- 使用 $DTB"

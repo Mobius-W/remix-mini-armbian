@@ -7,7 +7,7 @@ ROOT="$(cd "$(cd "$(dirname "$0")/../.." && pwd)" && pwd)"   # .../remixmini
 PATCHDIR="$ROOT/armbian/userpatches/kernel/archive/sunxi-6.18"
 # Armbian 官方 sunxi-6.18 的 0000.patching_config.yaml 里 dts-directories
 # source 名是 dt_64（arm64），copy_bare_files 只认这个名字；放 dt/ 不会被复制。
-DTS="$PATCHDIR/dt_64/sun50i-h64-remix-mini-pc.dts"
+DTS="$PATCHDIR/dt_64/sun50i-h64-remix-mini.dts"
 KVER=6.18.64
 BASE="https://raw.githubusercontent.com/gregkh/linux/v${KVER}"
 TMP=$(mktemp -d /tmp/remix-preflight.XXXXXX)
@@ -95,7 +95,7 @@ if ssh -o BatchMode=yes -o ConnectTimeout=8 -i ~/.ssh/id_ed25519_wbnet root@10.2
   ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_wbnet root@10.26.88.66 '
     cd /tmp && rm -rf dc-pre && mkdir dc-pre && tar xzf /tmp/dts.tgz -C dc-pre && cd dc-pre
     gcc -E -P -nostdinc -Iallwinner -Ibindings -x assembler-with-cpp \
-      allwinner/sun50i-h64-remix-mini-pc.dts -o pre.dts 2>/tmp/cpp-err.txt || exit 2
+      allwinner/sun50i-h64-remix-mini.dts -o pre.dts 2>/tmp/cpp-err.txt || exit 2
     dtc -I dts -O dtb -o /tmp/pre-out.dtb pre.dts >/dev/null 2>/tmp/dtc-err.txt || exit 3
     dtc -I dtb -O dts /tmp/pre-out.dtb 2>/dev/null | grep -q "x-powers,ac200" || exit 4
     exit 0' 2>/dev/null
