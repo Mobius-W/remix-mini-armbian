@@ -43,7 +43,7 @@ PY
 echo "  $IMG_SHA  $(basename "$IMG")"
 
 echo "=== [2] locate the actual final-image rootfs ==="
-read -r START SECTORS < <(python3 - "$IMG" <<'PY'
+PARTITION_INFO=$(python3 - "$IMG" <<'PY'
 import json
 import shutil
 import struct
@@ -159,6 +159,7 @@ p = max(roots, key=lambda item: int(item["size"]))
 print(int(p["start"]), int(p["size"]))
 PY
 )
+read -r START SECTORS <<< "$PARTITION_INFO"
 [ "$START" -ge 0 ] && [ "$SECTORS" -gt 0 ]
 ROOTFS_BYTES=$((SECTORS * 512))
 echo "  rootfs partition: start=$START sectors=$SECTORS bytes=$ROOTFS_BYTES"
@@ -166,7 +167,7 @@ echo "  rootfs partition: start=$START sectors=$SECTORS bytes=$ROOTFS_BYTES"
 echo "=== [3] prepare read-only helper $HOST ==="
 ssh -o BatchMode=yes -o ConnectTimeout=8 "$HOST" "mkdir -p '$REMOTE_BASE'"
 AVAILABLE=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$HOST" \
-  python3 -c 'import os,sys; s=os.statvfs(sys.argv[1]); print(s.f_bavail*s.f_frsize)' "$REMOTE_BASE")
+  "python3 -c 'import os,sys; s=os.statvfs(sys.argv[1]); print(s.f_bavail*s.f_frsize)' '$REMOTE_BASE'")
 [ "$AVAILABLE" -ge $((ROOTFS_BYTES + 268435456)) ] \
   || { echo "helper needs $((ROOTFS_BYTES + 268435456)) bytes free, has $AVAILABLE" >&2; exit 2; }
 scp -o BatchMode=yes -q "$VERIFY_SCRIPT" "$HOST:$REMOTE_BASE/verify_image_boot.sh"

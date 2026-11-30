@@ -10,7 +10,7 @@ export PATH="$PATH:/usr/sbin:/sbin"
 ROOTFS="${1:-}"
 [ -n "$ROOTFS" ] || { echo "usage: $0 /path/to/rootfs.ext4" >&2; exit 2; }
 [ -f "$ROOTFS" ] || [ -b "$ROOTFS" ] || { echo "rootfs image not found: $ROOTFS" >&2; exit 2; }
-for cmd in debugfs dtc gzip find cmp sed grep lsinitramfs od dd tr; do
+for cmd in debugfs dtc gzip find cmp sed grep lsinitramfs od dd tr python3; do
   command -v "$cmd" >/dev/null || { echo "required command missing: $cmd" >&2; exit 2; }
 done
 
@@ -21,18 +21,41 @@ cd "$WORK"
 fail(){ echo "  FAIL $*" >&2; exit 1; }
 ok(){ echo "  OK   $*"; }
 debugfs_read(){
-  local path="$1" output="$2"
-  debugfs -R "cat $path" "$ROOTFS" > "$output" 2>/dev/null || return 1
+  local path="$1" output="$2" resolved
+  resolved=$(resolve_path "$path") || return 1
+  debugfs -R "cat $resolved" "$ROOTFS" > "$output" 2>/dev/null || return 1
   [ -s "$output" ]
 }
+resolve_path(){
+  local path="$1" stat_out target parent depth=0
+  while [ "$depth" -lt 8 ]; do
+    stat_out=$(debugfs -R "stat $path" "$ROOTFS" 2>/dev/null) || return 1
+    if ! grep -q 'Type: symlink' <<< "$stat_out"; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+    target=$(sed -n 's/^.*Fast link dest: "\(.*\)"$/\1/p' <<< "$stat_out")
+    [ -n "$target" ] || return 1
+    case "$target" in
+      /*) path="$target" ;;
+      *)
+        parent=${path%/*}
+        path="${parent:+$parent/}$target"
+        ;;
+    esac
+    depth=$((depth + 1))
+  done
+  return 1
+}
 path_exists(){
-  local out
-  out=$(debugfs -R "stat $1" "$ROOTFS" 2>/dev/null) || return 1
+  local out resolved
+  resolved=$(resolve_path "$1") || return 1
+  out=$(debugfs -R "stat $resolved" "$ROOTFS" 2>/dev/null) || return 1
   grep -q 'Size:' <<< "$out"
 }
 list_dir(){
   debugfs -R "ls -p $1" "$ROOTFS" 2>/dev/null \
-    | sed -n 's#^[^/]*/[^/]*/[^/]*/[^/]*/\([^/][^/]*\)/.*$#\1#p'
+    | sed -n 's#^[^/]*/[^/]*/[^/]*/[^/]*/[^/]*/\([^/][^/]*\)/.*$#\1#p'
 }
 
 echo "=== rootfs ==="
@@ -62,12 +85,46 @@ for token in \
     'compatible = "allwinner,sun50i-a64-emac"' \
     'compatible = "ethernet-phy-id0044.1400"' \
     'compatible = "pwm-clock"' \
-    'clock-frequency = <0x16e3600>' \
-    'pwms = <&r_pwm 0 42 0>' \
-    'pwm@1f80000'; do
+    'pwm@1f03800'; do
   grep -qF "$token" legacy.dts || fail "DTB missing required token: $token"
   ok "DTB contains $token"
 done
+python3 - legacy.dts <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+
+
+def node(name):
+    match = re.search(r"(?ms)^(\t+)" + re.escape(name) + r" \{\n(.*?)^\1\};", text)
+    if not match:
+        raise SystemExit(f"missing DTB node: {name}")
+    return match.group(2)
+
+
+def cells(block, prop):
+    match = re.search(r"(?m)^\s*" + re.escape(prop) + r" = <([^>]+)>;", block)
+    if not match:
+        raise SystemExit(f"missing DTB property: {prop}")
+    return [int(value, 0) for value in match.group(1).split()]
+
+
+clock = node("ac200-clk")
+pwm = node("pwm@1f03800")
+if 'compatible = "pwm-clock"' not in clock:
+    raise SystemExit("ac200-clk is not a pwm-clock")
+if cells(clock, "clock-frequency") != [0x16E3600]:
+    raise SystemExit("ac200-clk is not configured for 24 MHz")
+pwms = cells(clock, "pwms")
+if len(pwms) != 4 or pwms[1:] != [0, 42, 0]:
+    raise SystemExit(f"unexpected ac200-clk PWM specifier: {pwms}")
+if cells(pwm, "phandle") != [pwms[0]]:
+    raise SystemExit("ac200-clk does not reference the R_PWM controller")
+if 'status = "okay"' not in pwm:
+    raise SystemExit("R_PWM controller is not enabled")
+print("  OK   ac200-clk uses enabled R_PWM channel 0 with a 42 ns period at 24 MHz")
+PY
 if grep -qF 'x-powers,xmii-rx-clock-inverted' legacy.dts; then
   fail "DTB contains the physically disproven RX-clock inversion property"
 fi
@@ -127,8 +184,17 @@ while IFS= read -r name; do
 done <<< "$BOOT_NAMES"
 [ "$CFG_COUNT" -eq 1 ] \
   || fail "expected exactly one /boot/config-$KVER[.gz] file, found $CFG_COUNT"
-gzip -dc < <(debugfs -R "cat /boot/$CFG_NAME" "$ROOTFS" 2>/dev/null) > kernel.config \
-  || fail "cannot decompress /boot/$CFG_NAME"
+CFG_PATH=$(resolve_path "/boot/$CFG_NAME") || fail "cannot resolve /boot/$CFG_NAME"
+case "$CFG_NAME" in
+  *.gz)
+    gzip -dc < <(debugfs -R "cat $CFG_PATH" "$ROOTFS" 2>/dev/null) > kernel.config \
+      || fail "cannot decompress /boot/$CFG_NAME"
+    ;;
+  *)
+    debugfs -R "cat $CFG_PATH" "$ROOTFS" > kernel.config 2>/dev/null \
+      || fail "cannot read /boot/$CFG_NAME"
+    ;;
+esac
 [ -s kernel.config ] || fail "decompressed kernel configuration is empty"
 for want in \
     CONFIG_MFD_AC200=m CONFIG_XPOWERS_ACX00_PHY=m \

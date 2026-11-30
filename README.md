@@ -24,67 +24,16 @@
 
 当前未发现 probe failure 或 NETDEV WATCHDOG。带网线冷启动的 reset timeout 已定位为 PHY 驱动竞争：旧 `Allwinner AC200 EPHY` 与新 `X-Powers AC200/AC300 EPHY` 匹配同一个 `0044:1400` PHY。运行时强制绑定旧驱动后，`sun8i_dwmac_dma_reset()` 稳定复现 100 ms 超时；切回新驱动后立即恢复 100 Mb/s Full。当前实机仍是早期镜像的 `CONFIG_AC200_PHY=m`，所以冷启动仍可能抽中旧驱动；仓库生产配置已关闭旧驱动，CI 会硬校验旧 `.ko` 不进入 deb、rootfs 和 initramfs。先前未证实的 500 ms RXC 候选补丁已从生产补丁序列移除。需要物理附件才能确认的项目已明确标注，不把“未测试”写成“故障”。
 
-## 一次刷写流程
+## 刷写入口
 
-1. **准备 Android 5.1 root**：从 Android Root 仓库下载 `RemixTV_rm1g_v1.8.img`。若设备原厂系统已有完整 root，可跳过。Windows 下按子仓库 README 使用 PhoenixUSBPro：选固件包并启动，USB A-A 接顶部 USB 口，按住 Reset 上电，听到识别提示音后松开，等待 `❌` 变 `✅` 和进度条。
-2. **进入 UMS**：确认 `adb shell su -c id` 为 `uid=0`。从 UMS 仓库下载 `uboot-ums-toc0.bin`，运行其 `tools/write_ums_android.sh`。脚本只写 sector16 的 UMS 引导件并完整回读，然后重启。
-3. **冷启挂盘**：拔 OTG、断电、插 OTG 到电脑、正常上电。电脑应看到 `UMS disk 0`，容量对应当前 eMMC。
-4. **写 Armbian**：从本仓库 Release 下载镜像和 `SHA256SUMS`，从 UMS 仓库下载 `uboot-toc0-dtb.bin`。按主机选择 `tools/flash_armbian_macos.sh`、`tools/flash_armbian_linux.sh` 或 `tools/flash_armbian_windows.ps1`。
-5. **冷启**：脚本整盘写入、完整回读镜像、补写 512 对齐后的 TOC0-DTB 并完整回读。拔出 OTG，断电 3 秒，正常上电。
-6. **首次登录**：使用 UMS 仓库已验证的 Release 引导件时，HDMI 应出现 `RM1G-UBOOT-DTB-START` 和 `DTB-EMMC-OK`（后续源码构建使用 `REMIX-MINI-UBOOT-DTB-START`，两者不是同一发布件）。Armbian 默认 `root / 1234`，首次登录强制改密。
-7. **验收**：`ip -br link`、`ethtool eth0`、`dmesg | grep -iE 'ac200|dwmac|r8723bs'`。有线口应协商为 100 Mb/s Full；Wi-Fi 可作为 SSH 兜底。
+详细步骤只在对应仓库维护，本页不重复子仓库说明：
 
-## 主机支持
+1. [Android 5.1 Root](https://github.com/Mobius-W/remix-mini-android51-root)：Windows PhoenixUSBPro 刷入，或确认设备已有完整 root。
+2. [U-Boot / UMS](https://github.com/Mobius-W/remix-mini-ums-uboot)：从 Android 5.1 root 写 sector16，冷启挂载 `UMS disk 0`。
+3. 从[本仓库 Release](https://github.com/Mobius-W/remix-mini-armbian/releases/latest)下载镜像与 `SHA256SUMS`，从 UMS Release 下载 `uboot-toc0-dtb.bin`，按主机运行 [macOS](tools/flash_armbian_macos.sh)、[Linux](tools/flash_armbian_linux.sh) 或 [Windows](tools/flash_armbian_windows.ps1) 刷写脚本。
+4. 冷启后按[引导与验收说明](armbian/docs/引导说明.md)检查 AC200 有线网。
 
-| 主机 | Android 5.1 root 阶段 | ADB → UMS → Armbian |
-|---|---|---|
-| Windows | PhoenixUSBPro 路线可用 | PowerShell 脚本 |
-| macOS | 已有完整 root 时可直接开始；否则先用 Windows 建立 root | 原生 `adb` + `diskutil`/`dd` 脚本，已实测 |
-| Linux | 可用 LiveSuit/Wine 社区路线；本项目未实机复测初始 IMAGEWTY 刷写 | 原生 `adb` + `dd` 脚本 |
-
-UMS 必须从 Android 5.1 root 写 sector16 后冷启进入；FEL 直接加载 UMS 不是支持路径。
-
-### 主机刷写命令模板
-
-先在主机中确认目标确实名为 `UMS disk 0`，并卸载它的所有卷。以下模板都要求交互式输入 `ERASE-REMIX-MINI`；示例创建整盘备份，若不指定 `BACKUP` 必须再显式确认跳过。期望镜像哈希必须从随镜像发布的 `SHA256SUMS` 读取，不能用待刷文件自行计算。
-
-Windows PowerShell 5.1（管理员窗口）：
-
-```powershell
-$image = Resolve-Path .\Armbian.img
-$boot  = Resolve-Path .\uboot-toc0-dtb.bin
-$disks = @(Get-Disk | Where-Object { $_.FriendlyName -match 'UMS disk 0' })
-if ($disks.Count -ne 1) { throw 'Expected exactly one UMS disk 0' }
-$disk = $disks[0]
-$expected = @(Get-Content .\SHA256SUMS | ForEach-Object {
-    if ($_ -match '^([0-9a-fA-F]{64})\s+\*?(.+)$' -and (Split-Path $matches[2] -Leaf) -eq $image.Name) { $matches[1] }
-})
-if ($expected.Count -ne 1) { throw 'Expected exactly one matching image hash in SHA256SUMS' }
-$flash = @{
-    DiskNumber          = $disk.Number
-    Image               = $image.Path
-    Boot                = $boot.Path
-    ExpectedImageSha256 = $expected[0]
-    ExpectedDiskBytes   = $disk.Size
-    Backup              = Join-Path $PWD 'remix-emmc-backup.bin'
-}
-& .\tools\flash_armbian_windows.ps1 @flash
-```
-
-Linux（把 `/dev/sdX` 换成 `lsblk` 确认过的 UMS 整盘设备）：
-
-```sh
-EXPECT_SHA256=$(awk -v f="Armbian.img" '{ n=$2; sub(/^.*\//,"",n); if (n==f) print $1 }' SHA256SUMS)
-[ "${#EXPECT_SHA256}" -eq 64 ] || { echo "SHA256SUMS 中没有唯一匹配的镜像哈希" >&2; exit 1; }
-sudo env \
-  IMG="$PWD/Armbian.img" BOOT="$PWD/uboot-toc0-dtb.bin" DISK=/dev/sdX \
-  EXPECT_SHA256="$EXPECT_SHA256" \
-  EXPECT_DISK_BYTES="$(lsblk -b -dn -o SIZE /dev/sdX | tr -d ' ')" \
-  BACKUP="$PWD/remix-emmc-backup.bin" \
-  bash tools/flash_armbian_linux.sh
-```
-
-macOS 使用同目录的 `flash_armbian_macos.sh`，额外显式设置 `DISK=/dev/diskN` 与 `RAW=/dev/rdiskN`，两者编号必须一致；容量取 `diskutil info` 中的 512-Byte-Units 总数，镜像哈希同样从 `SHA256SUMS` 读取。脚本只写入镜像长度，不扩展分区表，也不把镜像尾部之外的数据当作已安全擦除。
+Windows 支持初始 root 与 PowerShell 刷写；macOS/Linux 支持从已有 root 开始的原生 ADB → UMS → Armbian 流程。Linux 的初始 IMAGEWTY 刷写未实机复测。所有主机脚本都要求正确盘号、容量、独立发布的 SHA256 和二次确认；跳过备份必须单独确认。
 
 ## 两个容量版本
 

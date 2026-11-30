@@ -29,7 +29,7 @@ on:
     paths:
       - "armbian/**"
       - ".github/workflows/build-armbian.yml"
-    branches: [main]
+    branches: [main, production-main]
 
 concurrency:
   group: armbian-remix-${{ github.ref }}
@@ -244,7 +244,7 @@ jobs:
           fi
           [ "$net_fail" = "0" ] || exit 1
 
-          mapfile -t images < <(find out -maxdepth 1 -type f -name '*.img' -print | sort)
+          mapfile -t images < <(find ../out -maxdepth 1 -type f -name '*.img' -print | sort)
           [ "${#images[@]}" -eq 1 ] || { echo "::error::collected output must contain exactly one .img"; exit 1; }
           IMG="${images[0]}"
           echo "=== $IMG 头部 ==="
@@ -273,7 +273,7 @@ jobs:
             echo "::warning::runner 无 dtc，改用 strings 查节点"
             DTS_TXT=$(strings "$DTB")
           fi
-          for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac" "ethernet-phy-id0044.1400" "pwm-clock" "pwm@1f80000"; do
+          for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac" "ethernet-phy-id0044.1400" "pwm-clock" "pwm@1f03800"; do
             # ★ 不用 printf | grep -q：grep -q 命中即关管道，printf 收到 SIGPIPE
             #   提前终止 → 大文本时分批误判"缺节点"（run 46168262102 假阴性的根因）。
             #   here-string 无管道，可靠。
