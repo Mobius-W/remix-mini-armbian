@@ -32,7 +32,7 @@
 2. [U-Boot / UMS](https://github.com/Mobius-W/remix-mini-ums-uboot)：从 Android Root 写入 UMS 引导件，冷启挂载 `UMS disk 0`。
 3. 下载本仓库镜像与 `SHA256SUMS`，以及 UMS Release 的 `uboot-toc0-dtb.bin`。
 4. 按[刷写说明](armbian/docs/引导说明.md)使用对应的 macOS、Linux 或 Windows 主机脚本。
-5. 冷启后修改初始 Root 密码，并确认 `eth0` 为 100 Mb/s Full、取得 IP 与默认路由。
+5. 冷启后通过本地控制台完成 Armbian 首次登录设置，创建 Root 密码与普通用户，再确认 `eth0` 为 100 Mb/s Full、取得 IP 与默认路由。
 
 ## 硬件与状态
 
@@ -55,11 +55,13 @@
 ## 容量版本
 
 - **2 GB + 16 GB：** 已完整实测，当前发布基线。
-- **1 GB + 8 GB：** 同 SoC、DTS、引导链和驱动集，工程判定兼容，但无实机验证。镜像不会自动扩展分区表，8 GB 机型会保留未分配空间。
+- **1 GB + 8 GB：** 同 SoC、DTS、引导链和驱动集，工程判定兼容，但无实机验证。镜像已启用 Armbian 首次启动扩容服务，会尝试扩展 Root 分区与 ext4 文件系统；8 GB 机型上的实际结果仍需实机确认。
 
 ## 构建校验
 
 基线为 `trixie / current / 6.18.64 / minimal`。最终镜像通过 rootfs、DTB、模块、内核配置、initramfs 与 SSH 校验后才发布 `armbian-latest`。
+
+2026-11-30 基线：[CI 46369988346](https://github.com/Mobius-W/remix-mini-armbian/actions/runs/46369988346) 成功，[Release 镜像](https://github.com/Mobius-W/remix-mini-armbian/releases/tag/armbian-latest) 的 SHA256 为 `bf30896cd26b1ab2e876f5a118d5dc1a7f341ed0cd983c968c860420f3bb0643`。下载件已独立复核整镜像哈希、ext4 完整性、双 DTB 一致性、rootfs/initramfs 驱动选择，以及首次扩容和 SSH 服务。
 
 <details>
 <summary><b>本地预检与独立镜像复核</b></summary>
@@ -80,3 +82,9 @@ HOST=user@host IMG=/path/to/Armbian.img bash armbian/tools/verify_armbian_ci.sh
 ## 致谢
 
 [ayufan-pine64/boot-tools](https://github.com/ayufan-pine64/boot-tools)、[r4nd3l/revived_remix_mini_pc](https://github.com/r4nd3l/revived_remix_mini_pc)、[Armbian build](https://github.com/armbian/build)、[Armbian os](https://github.com/armbian/os)，以及 Linux sunxi、U-Boot、TF-A 与 AC200 驱动社区。
+
+## 支持作者
+
+本 README 内容均由作者的 AI 助手完成。如果这个项目帮到了你，欢迎通过下方二维码支持作者。
+
+![微信收款码](assets/wechat-pay.png)

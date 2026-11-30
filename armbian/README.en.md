@@ -94,3 +94,9 @@ The tested baseline is 2 GB RAM + 16 GB eMMC. The 1+8G variant uses the same SoC
 ## Credits
 
 [Armbian build](https://github.com/armbian/build), [Armbian os](https://github.com/armbian/os), the Linux sunxi / U-Boot / TF-A communities, and the upstream AC200 MFD/PHY authors.
+
+## Support the author
+
+This README was completed by the author's AI assistant. If this project helped you, you are welcome to support the author with the QR code below.
+
+![WeChat Pay QR code](../assets/wechat-pay.png)

@@ -94,3 +94,9 @@ HOST=user@host IMG=/path/to/Armbian.img bash armbian/tools/verify_armbian_ci.sh
 ## 致谢
 
 [Armbian build](https://github.com/armbian/build)、[Armbian os](https://github.com/armbian/os)、Linux sunxi / U-Boot / TF-A 社区，以及上游 AC200 MFD/PHY 作者。
+
+## 支持作者
+
+本 README 内容均由作者的 AI 助手完成。如果这个项目帮到了你，欢迎通过下方二维码支持作者。
+
+![微信收款码](../assets/wechat-pay.png)

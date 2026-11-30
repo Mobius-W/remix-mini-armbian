@@ -32,7 +32,7 @@ This repository provides board patches, host flashing scripts, and Armbian image
 2. [U-Boot / UMS](https://github.com/Mobius-W/remix-mini-ums-uboot): write the UMS bootloader from Android root, then cold boot to `UMS disk 0`.
 3. Download this repository's image and `SHA256SUMS`, plus `uboot-toc0-dtb.bin` from the UMS Release.
 4. Follow the [flashing guide](armbian/docs/引导说明.en.md) for the matching macOS, Linux, or Windows host script.
-5. Cold boot, change the initial root password, and confirm `eth0` is 100 Mb/s Full with an IP address and default route.
+5. After cold boot, complete Armbian first-login setup on the local console, create a root password and regular user, then confirm `eth0` is 100 Mb/s Full with an IP address and default route.
 
 ## Hardware and status
 
@@ -55,11 +55,13 @@ Use only a Release that passes these checks. Wired cold-boot regression of that 
 ## Capacity variants
 
 - **2 GB + 16 GB:** tested end to end; current Release baseline.
-- **1 GB + 8 GB:** same SoC, DTS, boot chain and driver set; expected to be compatible but not hardware-tested. The image does not automatically expand its partition table, leaving unused space on 8 GB units.
+- **1 GB + 8 GB:** same SoC, DTS, boot chain and driver set; expected to be compatible but not hardware-tested. The image enables Armbian's first-boot resize service, which attempts to expand the root partition and ext4 filesystem; the result on an 8 GB unit still requires physical confirmation.
 
 ## Build checks
 
 The baseline is `trixie / current / 6.18.64 / minimal`. `armbian-latest` is published only after the final image passes rootfs, DTB, module, kernel-config, initramfs and SSH checks.
+
+Baseline verified on 2026-11-30: [CI 46369988346](https://github.com/Mobius-W/remix-mini-armbian/actions/runs/46369988346) succeeded, and the [Release image](https://github.com/Mobius-W/remix-mini-armbian/releases/tag/armbian-latest) has SHA256 `bf30896cd26b1ab2e876f5a118d5dc1a7f341ed0cd983c968c860420f3bb0643`. The downloaded image was independently checked for its full-image hash, ext4 integrity, identical DTB copies, rootfs/initramfs driver selection, and enabled first-boot resize and SSH services.
 
 <details>
 <summary><b>Local preflight and independent image check</b></summary>
@@ -80,3 +82,9 @@ Keep the Android Root image and Jide `burn_key=1` unchanged. Use only SHA256-pin
 ## Credits
 
 [ayufan-pine64/boot-tools](https://github.com/ayufan-pine64/boot-tools), [r4nd3l/revived_remix_mini_pc](https://github.com/r4nd3l/revived_remix_mini_pc), [Armbian build](https://github.com/armbian/build), [Armbian os](https://github.com/armbian/os), and the Linux sunxi, U-Boot, TF-A and AC200 driver communities.
+
+## Support the author
+
+This README was completed by the author's AI assistant. If this project helped you, you are welcome to support the author with the QR code below.
+
+![WeChat Pay QR code](assets/wechat-pay.png)
