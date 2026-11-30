@@ -334,23 +334,16 @@ jobs:
           )
           echo "=== inspect final rootfs: start=$START sectors=$SECTORS ==="
           ROOTFS="$RUNNER_TEMP/remix-rootfs.ext4"
-          LOOP=""
-          cleanup_rootfs(){
-            if [ -n "$LOOP" ]; then sudo losetup -d "$LOOP" || true; fi
-            case "$ROOTFS" in
-              /dev/loop*) ;;
-              *) rm -f -- "$ROOTFS" ;;
-            esac
-          }
+          cleanup_rootfs(){ rm -f -- "$ROOTFS"; }
           trap cleanup_rootfs EXIT
-          if LOOP=$(sudo losetup --read-only --find --show --offset "$((START * 512))" \
-              --sizelimit "$((SECTORS * 512))" "$IMG" 2>/dev/null); then
-            ROOTFS="$LOOP"
-            echo "  read-only loop view: $ROOTFS"
-          else
-            dd if="$IMG" of="$ROOTFS" bs=512 skip="$START" count="$SECTORS" status=none
-            echo "  extracted rootfs: $ROOTFS"
-          fi
+          # Extract a plain filesystem image. A read-only loop view can become
+          # visible before the kernel has attached its block-size metadata,
+          # causing debugfs to report a missing ext4 root inode.
+          dd if="$IMG" of="$ROOTFS" bs=4M iflag=skip_bytes,count_bytes \
+            skip="$((START * 512))" count="$((SECTORS * 512))" status=none
+          [ "$(stat -c%s "$ROOTFS")" -eq $((SECTORS * 512)) ] \
+            || { echo "::error::extracted rootfs size mismatch"; exit 1; }
+          echo "  extracted rootfs: $ROOTFS"
           bash custom/armbian/tools/verify_image_boot.sh "$ROOTFS"
 
       - name: Publish armbian-latest release
