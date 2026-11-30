@@ -358,7 +358,7 @@ jobs:
           if compgen -G 'out/*.img.txt' >/dev/null; then cp -a out/*.img.txt release/; fi
           cd release
           sha256sum -c SHA256SUMS
-          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release delete "$tag" --yes --cleanup-tag --repo Mobius-W/remix-mini-armbian 2>/dev/null || true
           {
             echo "Remix mini Armbian baseline"
             echo
@@ -370,6 +370,6 @@ jobs:
             echo "SHA256:"
             cat SHA256SUMS
           } > /tmp/remix-release-notes.md
-          gh release create "$tag" ./* \
+          gh release create "$tag" ./* --repo Mobius-W/remix-mini-armbian \
             --title "Remix mini Armbian ($(date -u '+%Y-%m-%d %H:%M UTC'))" \
             --notes-file /tmp/remix-release-notes.md
