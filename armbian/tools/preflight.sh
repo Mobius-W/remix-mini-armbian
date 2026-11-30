@@ -8,7 +8,9 @@ PATCHDIR="$ROOT/armbian/userpatches/kernel/archive/sunxi-6.18"
 # Armbian 官方 sunxi-6.18 的 0000.patching_config.yaml 里 dts-directories
 # source 名是 dt_64（arm64），copy_bare_files 只认这个名字；放 dt/ 不会被复制。
 DTS="$PATCHDIR/dt_64/sun50i-h64-remix-mini.dts"
+BOARDCFG="$ROOT/armbian/userpatches/config/boards/remix-mini.csc"
 KVER=6.18.64
+DTC_HOST="${DTC_HOST:-}"
 BASE="https://raw.githubusercontent.com/gregkh/linux/v${KVER}"
 TMP=$(mktemp -d /tmp/remix-preflight.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
@@ -53,8 +55,44 @@ else
 fi
 
 echo
-echo "=== [3] DTS 语法（.66 的 dtc）==="
-if ssh -o BatchMode=yes -o ConnectTimeout=8 -i ~/.ssh/id_ed25519_wbnet root@10.26.88.66 true 2>/dev/null; then
+echo "=== [3] DTS 语法与 PWM-clock 约束（.66 的 dtc）==="
+grep -qF 'compatible = "pwm-clock"' "$DTS" && ok "AC200 pwm-clock 节点" || bad "DTS 缺 pwm-clock"
+grep -qF 'pwms = <&r_pwm 0 42 0>' "$DTS" && ok "R_PWM ch0/PL10 42ns 周期" || bad "DTS 缺 R_PWM ch0/PL10 42ns 周期"
+grep -qF 'clocks = <&ac200_clk>' "$DTS" && ok "AC200 消费 pwm-clock" || bad "AC200 未消费 pwm-clock"
+if grep -qF 'x-powers,xmii-rx-clock-inverted' "$DTS"; then
+  bad "DTS 仍含已实机证伪的 RX inversion"
+else
+  ok "无 RX inversion"
+fi
+opts_y_block=$(sed -n '/^[[:space:]]*opts_y+=(/,/^[[:space:]]*)/p' "$BOARDCFG" | grep -vE '^[[:space:]]*#' || true)
+opts_m_block=$(sed -n '/^[[:space:]]*opts_m+=(/,/^[[:space:]]*)/p' "$BOARDCFG" | grep -vE '^[[:space:]]*#' || true)
+opts_n_block=$(sed -n '/^[[:space:]]*opts_n+=(/,/^[[:space:]]*)/p' "$BOARDCFG" | grep -vE '^[[:space:]]*#' || true)
+for sym in CONFIG_PWM CONFIG_COMMON_CLK_PWM CONFIG_PWM_SUN4I; do
+  if grep -qxE "[[:space:]]*$sym[[:space:]]*" <<< "$opts_y_block" \
+      && ! grep -qxE "[[:space:]]*$sym[[:space:]]*" <<< "$opts_m_block" \
+      && ! grep -qxE "[[:space:]]*$sym[[:space:]]*" <<< "$opts_n_block"; then
+    ok "板配置内建 $sym"
+  else
+    bad "板配置未在 opts_y 唯一内建 $sym"
+  fi
+done
+for sym in CONFIG_MFD_AC200 CONFIG_XPOWERS_ACX00_PHY; do
+  if grep -qxE "[[:space:]]*$sym[[:space:]]*" <<< "$opts_m_block" \
+      && ! grep -qxE "[[:space:]]*$sym[[:space:]]*" <<< "$opts_y_block" \
+      && ! grep -qxE "[[:space:]]*$sym[[:space:]]*" <<< "$opts_n_block"; then
+    ok "板配置启用模块 $sym"
+  else
+    bad "板配置未在 opts_m 唯一启用 $sym"
+  fi
+done
+if grep -qxE '[[:space:]]*CONFIG_AC200_PHY[[:space:]]*' <<< "$opts_n_block" \
+    && ! grep -qxE '[[:space:]]*CONFIG_AC200_PHY[[:space:]]*' <<< "$opts_y_block" \
+    && ! grep -qxE '[[:space:]]*CONFIG_AC200_PHY[[:space:]]*' <<< "$opts_m_block"; then
+  ok "板配置禁用旧 CONFIG_AC200_PHY"
+else
+  bad "板配置未在 opts_n 唯一禁用旧 CONFIG_AC200_PHY"
+fi
+if [ -n "$DTC_HOST" ] && ssh -o BatchMode=yes -o ConnectTimeout=8 "$DTC_HOST" true 2>/dev/null; then
   # 递归收集 include（dtsi 还会 include 别的 dtsi / dt-bindings），最多 4 轮
   mkdir -p "$TMP/dts/allwinner" "$TMP/dts/bindings"
   cp "$DTS" "$TMP/dts/allwinner/"
@@ -91,24 +129,30 @@ if ssh -o BatchMode=yes -o ConnectTimeout=8 -i ~/.ssh/id_ed25519_wbnet root@10.2
   done
   echo "  收集到 $(find "$TMP/dts" -type f | wc -l | tr -d ' ') 个 include 文件"
   tar czf "$TMP/dts.tgz" -C "$TMP/dts" allwinner bindings
-  scp -o BatchMode=yes -i ~/.ssh/id_ed25519_wbnet -q "$TMP/dts.tgz" root@10.26.88.66:/tmp/dts.tgz 2>/dev/null
-  ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_wbnet root@10.26.88.66 '
-    cd /tmp && rm -rf dc-pre && mkdir dc-pre && tar xzf /tmp/dts.tgz -C dc-pre && cd dc-pre
+  remote_dir="/tmp/${TMP##*/}"
+  scp -o BatchMode=yes -q "$TMP/dts.tgz" "$DTC_HOST:$remote_dir.tgz" 2>/dev/null
+  ssh -o BatchMode=yes "$DTC_HOST" "
+    set -e
+    d='$remote_dir'
+    rm -rf \"\$d\"
+    mkdir -p \"\$d\"
+    tar xzf '$remote_dir.tgz' -C \"\$d\"
+    cd \"\$d\"
     gcc -E -P -nostdinc -Iallwinner -Ibindings -x assembler-with-cpp \
-      allwinner/sun50i-h64-remix-mini.dts -o pre.dts 2>/tmp/cpp-err.txt || exit 2
-    dtc -I dts -O dtb -o /tmp/pre-out.dtb pre.dts >/dev/null 2>/tmp/dtc-err.txt || exit 3
-    dtc -I dtb -O dts /tmp/pre-out.dtb 2>/dev/null | grep -q "x-powers,ac200" || exit 4
-    exit 0' 2>/dev/null
+      allwinner/sun50i-h64-remix-mini.dts -o pre.dts 2>cpp-err.txt || exit 2
+    dtc -I dts -O dtb -o pre-out.dtb pre.dts >/dev/null 2>dtc-err.txt || exit 3
+    dtc -I dtb -O dts pre-out.dtb 2>/dev/null | grep -F 'x-powers,ac200' >/dev/null || exit 4
+    exit 0" 2>/dev/null
   rc=$?
   case $rc in
     0) ok "DTS 编译通过且含 x-powers,ac200 节点" ;;
-    2) bad "DTS cpp 预处理失败: $(ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_wbnet root@10.26.88.66 'head -3 /tmp/cpp-err.txt' 2>/dev/null)" ;;
-    3) bad "DTS dtc 编译失败: $(ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_wbnet root@10.26.88.66 'head -3 /tmp/dtc-err.txt' 2>/dev/null)" ;;
+    2) bad "DTS cpp 预处理失败: $(ssh -o BatchMode=yes "$DTC_HOST" "head -3 '$remote_dir/cpp-err.txt'" 2>/dev/null)" ;;
+    3) bad "DTS dtc 编译失败: $(ssh -o BatchMode=yes "$DTC_HOST" "head -3 '$remote_dir/dtc-err.txt'" 2>/dev/null)" ;;
     4) bad "DTB 里没有 x-powers,ac200 节点" ;;
     *) bad "DTS 校验异常 rc=$rc" ;;
   esac
 else
-  echo "  SKIP .66 不可达（本机无 dtc，跳过 DTS 校验）"
+  echo "  SKIP DTS 编译（本机无 dtc；设置 DTC_HOST=user@host 可远程校验）"
 fi
 
 echo

@@ -1,23 +1,17 @@
 # Remix mini — 自建 Armbian 打包板配置
 #
-# ★ 目标：以太网（X-Powers AC200 百兆 PHY）在 mainline 6.18 下可驱动。
-#   方法论完全对齐 rk3399-mid-linux 的成功路径：
-#     - 官方 armbian/build + armbian/os 源码，本仓库只提供 userpatches（免 fork）
-#     - 板级 DTS 自己写、驱动自己 backport（AC200 新驱动主线 6.18 尚未合入）
-#     - GitHub Actions 云端打包 + 产物硬校验
+# 目标：X-Powers AC200 百兆 PHY 在 mainline 6.18 下可驱动。
+# 方法：官方 armbian/build + armbian/os + 本仓库 userpatches；不 fork 构建框架。
 #
-# 硬件基线（2026-11-28 取证）：
-#   - SoC = Allwinner H64 (sun50i-h64)，与 A64 同 die，family 用 sun50iw1
-#   - 主线 DTS 自 v6.9 起已有 arch/arm64/boot/dts/allwinner/sun50i-h64-remix-mini.dts
-#   - eMMC = mmcblk2（sdc2），Wi-Fi = rtl8723bs (mmc1)，串口 = UART1 (PG6/PG7)
+# 硬件基线：
+#   - SoC = Allwinner H64，与 A64 同 die，family 用 sun50iw1
+#   - eMMC 在 Android 5.1 为 mmcblk0、Armbian 为 mmcblk1；Wi-Fi = rtl8723bs
+#   - 串口 = UART1 (PG6/PG7)
 #   - 以太网 PHY = X-Powers AC200 @ I2C0 0x10，EMAC@1c30000，RMII
-#   - SoC secure-boot fuse 已烧 ⇒ BootROM 只认 TOC0 包装的 SPL（8KiB 处）
+#   - BootROM 要求 TOC0；精确安全熔丝状态未取得安全世界直读证据
 #
-# 引导链（两条，镜像都带）：
-#   - microSD：官方 sunxi eGON SPL（社区 magic blob）或本仓库 TOC0 U-Boot
-#   - eMMC：TOC0 U-Boot 写 8KiB（tools/ 下脚本，沿用已实测成功的 UMS 路径）
-#   Armbian 官方 pine64 镜像 + 换 fdtfile 已在本机跑通（SSH 10.26.88.103），
-#   本配置在此基础上把 DTS/驱动固化进镜像，不再依赖烧录后手工改 armbianEnv.txt。
+# eMMC 引导链：TOC0 U-Boot 写 sector16 → Android 5.1 root → UMS 写盘。
+# Armbian 标准 eGON 镜像写盘后必须补 TOC0-DTB。
 
 BOARD_NAME="Remix mini"
 BOARD_VENDOR="remix"
@@ -26,35 +20,51 @@ BOARD_MAINTAINER="Remix"
 INTRODUCED="2015"
 
 # ---- 内核 ---------------------------------------------------------------
-# 只跟 current（6.18 LTS）。edge 不碰：AC200 backport 是按 6.18 上下文做的。
 KERNEL_TARGET="current"
 KERNEL_TEST_TARGET="current"
 
 # ---- U-Boot -------------------------------------------------------------
-# sun50iw1 family 官方 pine64_plus_defconfig 出 eGON SPL（MicroSD 用）。
-# Remix 的 eMMC 需要 TOC0：见 armbian/u-boot/v2026.10/ 与 docs/引导说明.md。
+# 标准 Armbian U-Boot 出 eGON；eMMC 使用 UMS 仓库已验证的 TOC0 引导件。
 BOOTCONFIG="pine64_plus_defconfig"
 CRUSTCONFIG="a64_defconfig"
 
-# ---- 内核设备树：本板专用，替换官方 pine64 -------------------------------
-# 源码：userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini.dts
-# ★ 目录必须叫 dt_64：Armbian sunxi-6.18 官方 0000.patching_config.yaml 里
-#   dts-directories 的 source 名是 dt_64，copy_bare_files 只认这个名字，
-#   放 dt/ 不会被复制进内核树（主线同名 DTS 无 ac200 节点 → 以太网失效）。
-# 在主线 remix DTS 基础上加了 AC200 + EMAC + PHY package 节点（ ethernet 使能）。
+# ---- 内核设备树 ---------------------------------------------------------
+# 目录必须叫 dt_64：Armbian sunxi-6.18 的 0000.patching_config.yaml
+# 只从 dt_64 复制 bare DTS。放 dt/ 会静默使用主线 DTS，AC200 不会使能。
 BOOT_FDT_FILE="allwinner/sun50i-h64-remix-mini.dtb"
 
-# ---- AC200 以太网驱动：主线 6.18 尚未合入，需增量开符号 -------------------
-# 背景（2026-11-29 实测运行内核）：
-#   - v6.18.64 主线没有 AC200 新驱动；Armbian 官方旧 AC200_PHY 与回移的
-#     XPOWERS_ACX00_PHY 匹配同一个 0044:1400 PHY ID。
-#   - 旧驱动不控制 AC200 package 的 EPHY 电源/RMII 寄存器，且会先绑定成功，
-#     导致 EMAC 等不到 PHY 参考时钟。因此本板必须禁用旧驱动，只启用新驱动。
-#   - 新驱动符号：MFD_AC200 + XPOWERS_ACX00_PHY（主线 master 2026-09 合入）。
-#   - 依赖 CONFIG_COMMON_CLK / NVMEM / OF_MDIO / REGULATOR / PHY_PACKAGE 均已在
-#     Armbian sunxi config 中打开（2026-11-28 核对）。
-# 用 custom_kernel_config hook 增量开/关，不整份覆盖 .config（对齐 3399mid 教训）。
+# 已验证 TOC0-DTB 固定读取历史 -pc 路径。镜像打包时显式复制一份，
+# 不依赖软链接或后续手工补文件；两条路径都必须存在且逐字节一致。
+function config_pre_umount_final_image() {
+	local new_dtb="$MOUNT/boot/dtb/allwinner/sun50i-h64-remix-mini.dtb"
+	local legacy_dtb="$MOUNT/boot/dtb/allwinner/sun50i-h64-remix-mini-pc.dtb"
+	local candidate
+	if [ ! -f "$new_dtb" ]; then
+		for candidate in "$MOUNT"/boot/dtb-*/allwinner/sun50i-h64-remix-mini.dtb; do
+			[ -f "$candidate" ] || continue
+			install -D -m 0644 "$candidate" "$new_dtb"
+			break
+		done
+	fi
+	[ -f "$new_dtb" ] || { display_alert "Remix mini DTB missing: $new_dtb" "err"; return 1; }
+	install -D -m 0644 "$new_dtb" "$legacy_dtb"
+	cmp -s "$new_dtb" "$legacy_dtb" || { display_alert "Remix mini DTB compatibility copy mismatch" "err"; return 1; }
+	display_alert "Installed Remix mini DTB compatibility copy" "$legacy_dtb" "info"
+}
+
+# ---- AC200 以太网驱动 ---------------------------------------------------
+# 旧 AC200_PHY 与新 XPOWERS_ACX00_PHY 匹配同一个 0044:1400 PHY。旧驱动
+# 不控制 package 的 EPHY 电源/RMII 寄存器；实机强制绑定旧驱动会稳定复现
+# sun8i DMA reset 100 ms 超时，切回新驱动立即恢复。必须从内核配置层关闭
+# 旧驱动，使旧 .ko 不进入 deb/rootfs/initramfs；只在 rootfs blacklist 不够，
+# 因为 initramfs 可能先加载两个模块并发生驱动绑定竞争。
+# CKI_24M 来自 R_PWM ch0/PL10；PWM-clock 与 sun4i PWM 必须内建。
 function custom_kernel_config__remix_ac200() {
+	opts_y+=(
+		CONFIG_PWM
+		CONFIG_COMMON_CLK_PWM
+		CONFIG_PWM_SUN4I
+	)
 	opts_m+=(
 		CONFIG_MFD_AC200
 		CONFIG_XPOWERS_ACX00_PHY
