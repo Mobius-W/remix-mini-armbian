@@ -1,8 +1,13 @@
-# Armbian 打包层
+# Armbian Packaging / Armbian 打包层
 
-本目录只包含 Remix mini 的 Armbian userpatches，不 fork `armbian/build`。CI 将官方 build、官方 os 和本目录组合后生成完整镜像。
+This directory supplies Remix mini board patches to official Armbian; it does not fork `armbian/build`.
+本目录为官方 Armbian 提供 Remix mini 板级补丁，不 fork `armbian/build`。
 
-## 内容
+- Installation entry / 安装入口：[Main README](../README.md)
+- Host flashing guide / 主机刷写说明：[引导说明](docs/引导说明.md)
+- Download / 下载：[Latest Release](https://github.com/Mobius-W/remix-mini-armbian/releases/latest)
+
+## Layout / 目录
 
 ```text
 armbian/
@@ -19,51 +24,55 @@ armbian/
     └── verify_armbian_ci.sh
 ```
 
-`dt_64` 是 Armbian sunxi-6.18 patching 规则要求的目录名，不能改成 `dt/`，否则自定义 DTS 不会进入内核树。
+`dt_64` is required by the sunxi-6.18 patch rules. / `dt_64` 是 sunxi-6.18 补丁规则要求的目录名。
 
-## AC200 修复
+## Board requirements / 板级要求
 
-板载 AC200 的 CKI_24M 来自 R_PWM ch0 / PL10，不是板载晶体。设备树因此使用：
+AC200 receives its 24 MHz reference from R_PWM channel 0 / PL10 through `pwm-clock` (42 ns period). The device tree enables `pwm@1f03800` and uses the AC200 clock as a consumer.
+AC200 的 24 MHz 参考时钟来自 R_PWM channel 0 / PL10，通过 `pwm-clock`（42 ns 周期）提供。设备树启用 `pwm@1f03800`，并由 AC200 消费该时钟。
 
-```dts
-ac200_clk: ac200-clk {
-    compatible = "pwm-clock";
-    clock-frequency = <24000000>;
-    pwms = <&r_pwm 0 42 0>;
-};
+Required kernel configuration / 必需内核配置：
 
-&r_pwm { status = "okay"; };
+- `CONFIG_PWM=y`, `CONFIG_COMMON_CLK_PWM=y`, `CONFIG_PWM_SUN4I=y`
+- `CONFIG_MFD_AC200=m`, `CONFIG_XPOWERS_ACX00_PHY=m`
+- `CONFIG_AC200_PHY` disabled
+
+The image must contain byte-identical DTB files at both paths so the verified Release bootloader can load its required legacy path.
+镜像必须在两条路径提供逐字节一致的 DTB，以满足已验证 Release 引导件对兼容路径的要求：
+
+```text
+/boot/dtb/allwinner/sun50i-h64-remix-mini.dtb
+/boot/dtb/allwinner/sun50i-h64-remix-mini-pc.dtb
 ```
 
-AC200 通过 `clocks = <&ac200_clk>` 消费该时钟。内核配置内建 `PWM`、`COMMON_CLK_PWM`、`PWM_SUN4I`，模块启用 `MFD_AC200`、`XPOWERS_ACX00_PHY`，并关闭旧 `AC200_PHY`。旧驱动同样匹配 `0044:1400`，但不控制 AC200 package 的 EPHY 电源/RMII 寄存器；实机强制绑定旧驱动会稳定复现 `sun8i_dwmac_dma_reset()` 100 ms 超时。只在 rootfs blacklist 不够，因为 initramfs 可能先加载两个模块；必须让旧 `.ko` 不进入构建产物。`x-powers,xmii-rx-clock-inverted` 已在实机证伪，不再使用。
-
-## 本地预检
+## Preflight / 本地预检
 
 ```sh
-# 默认检查补丁和约束
 bash armbian/tools/preflight.sh
-
-# 可选远程 dtc 编译
-DTC_HOST=user@host bash armbian/tools/preflight.sh
+DTC_HOST=user@host bash armbian/tools/preflight.sh   # optional remote dtc
 ```
 
-预检按顺序应用两个 backport 补丁，检查 6.18 API 兼容性、PWM-clock 约束和 DTB 编译。它只写临时目录，不接触设备。
+The check applies the backports in order, validates the 6.18 API, PWM-clock constraints, and DTB compilation. It writes only temporary files.
+检查按顺序应用 backport，校验 6.18 API、PWM-clock 约束和 DTB 编译，只写临时文件。
 
-带网线冷启动失败的根因已闭环为旧 PHY 驱动竞争，而不是 RXC 等待不足。运行时 A/B：强制绑定旧 `Allwinner AC200 EPHY` 后，`eth0` 打开稳定返回 `Failed to reset the dma`；切回新 `X-Powers AC200/AC300 EPHY` 后立即恢复 100 Mb/s Full。生产配置因此关闭 `CONFIG_AC200_PHY`，并新增三层产物硬校验：内核 deb、rootfs、initramfs 都不得出现 `ac200-phy.ko`。此前的 500 ms RXC 候选补丁未获真机证据，已从生产补丁序列撤出。
+## CI acceptance / CI 验收
 
-## CI 与镜像验收
+Baseline / 基线：`trixie / current / tag:v6.18.64 / minimal`.
 
-工作流固定构建 `BOARD=remix-mini`、`BRANCH=current`、`RELEASE=trixie`、`KERNELBRANCH=tag:v6.18.64`、minimal。构建后检查：
+CI verifies the kernel configuration, required modules, DTB nodes and paths, absence of the legacy `ac200-phy.ko`, and SSH autostart. It extracts the rootfs from the final image and also checks that the old module is absent from the initramfs and the new `xpowers-acx00.ko` is present. Only a fully verified image is published as `armbian-latest`.
+CI 校验内核配置、必需模块、DTB 节点与路径、旧 `ac200-phy.ko` 不存在，以及 SSH 自启；发布前还会从最终镜像提取真实 rootfs，检查 initramfs 不含旧模块且包含新 `xpowers-acx00.ko`。全部通过后才发布 `armbian-latest`。
 
-- `CONFIG_MFD_AC200=m`、`CONFIG_XPOWERS_ACX00_PHY=m`
-- `CONFIG_PWM=y`、`CONFIG_COMMON_CLK_PWM=y`、`CONFIG_PWM_SUN4I=y`
-- `CONFIG_AC200_PHY` 关闭，旧 `ac200-phy.ko` 不存在
-- `ac200.ko`、`xpowers-acx00.ko`、`*8723bs*.ko`
-- DTB 中 AC200、EPHY package、EMAC、PHY ID、`pwm-clock`、`pwm@1f80000`
-- DTB 不含 RX inversion
+Independent read-only image check / 独立只读镜像复核：
 
-CI 不只检查内核 deb：发布前会从最终 `.img` 提取真实 rootfs，由 `verify_image_boot.sh` 校验引导件依赖的新旧两条 `/boot/dtb/allwinner/` 路径、逐字节一致性、模块、内核配置、initramfs 中不含旧 `ac200-phy.ko` 且包含新 `xpowers-acx00.ko`，以及 SSH 自启。下载后可用 `verify_armbian_ci.sh` 在只读 Linux 辅助机上复核同一套检查。
+```sh
+HOST=user@host IMG=/path/to/Armbian.img bash armbian/tools/verify_armbian_ci.sh
+```
 
-## 边界
+## Boundary / 边界
 
-当前实机是 2+16G。1+8G 采用相同 SoC、DTS、U-Boot 和驱动，工程判定可通刷但无实机。BootROM 的精确安全熔丝状态没有安全世界直读证据，因此公开文档只要求使用已验证 TOC0、不重建签名链、不烧 key，不作未证实的熔丝断言。
+The tested hardware baseline is 2 GB RAM + 16 GB eMMC. The 1+8G variant uses the same SoC, DTS, boot chain, and drivers but is not hardware-tested.
+已测硬件基线为 2 GB 内存 + 16 GB eMMC。1+8G 使用相同 SoC、DTS、引导链和驱动，但无实机验证。
+
+## Credits / 致谢
+
+[Armbian build](https://github.com/armbian/build), [Armbian os](https://github.com/armbian/os), the Linux sunxi/U-Boot/TF-A communities, and the upstream AC200 MFD/PHY authors.
