@@ -1,0 +1,13 @@
+# Host-side flash inputs, backups and generated artifacts
+*.img
+*.img.txt
+*.backup
+remix-emmc-backup*
+armbian-dist/
+out/
+release/
+
+# Local tooling
+__pycache__/
+*.pyc
+.DS_Store

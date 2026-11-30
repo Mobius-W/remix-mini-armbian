@@ -1,0 +1,153 @@
+#!/bin/bash
+# Verify the actual rootfs inside an Armbian image, not just kernel build outputs.
+# Usage: bash verify_image_boot.sh /path/to/rootfs.ext4
+# Read-only: debugfs is used without -w.
+set -euo pipefail
+
+# Minimal SSH services often omit sbin from PATH even though debugfs is installed.
+export PATH="$PATH:/usr/sbin:/sbin"
+
+ROOTFS="${1:-}"
+[ -n "$ROOTFS" ] || { echo "usage: $0 /path/to/rootfs.ext4" >&2; exit 2; }
+[ -f "$ROOTFS" ] || [ -b "$ROOTFS" ] || { echo "rootfs image not found: $ROOTFS" >&2; exit 2; }
+for cmd in debugfs dtc gzip find cmp sed grep lsinitramfs od dd tr; do
+  command -v "$cmd" >/dev/null || { echo "required command missing: $cmd" >&2; exit 2; }
+done
+
+WORK=$(mktemp -d /tmp/remix-image-verify.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+cd "$WORK"
+
+fail(){ echo "  FAIL $*" >&2; exit 1; }
+ok(){ echo "  OK   $*"; }
+debugfs_read(){
+  local path="$1" output="$2"
+  debugfs -R "cat $path" "$ROOTFS" > "$output" 2>/dev/null || return 1
+  [ -s "$output" ]
+}
+path_exists(){
+  local out
+  out=$(debugfs -R "stat $1" "$ROOTFS" 2>/dev/null) || return 1
+  grep -q 'Size:' <<< "$out"
+}
+list_dir(){
+  debugfs -R "ls -p $1" "$ROOTFS" 2>/dev/null \
+    | sed -n 's#^[^/]*/[^/]*/[^/]*/[^/]*/\([^/][^/]*\)/.*$#\1#p'
+}
+
+echo "=== rootfs ==="
+ROOT_STAT=$(debugfs -R "stat /" "$ROOTFS" 2>/dev/null) || fail "not a readable ext4 rootfs"
+grep -q 'Inode:' <<< "$ROOT_STAT" || fail "ext4 root inode missing"
+ok "$ROOTFS is a readable ext4 rootfs"
+
+LEGACY=/boot/dtb/allwinner/sun50i-h64-remix-mini-pc.dtb
+NEW=/boot/dtb/allwinner/sun50i-h64-remix-mini.dtb
+for path in /boot/Image /boot/uInitrd "$LEGACY" "$NEW" /boot/armbianEnv.txt; do
+  path_exists "$path" || fail "required boot path missing: $path"
+  ok "$path exists"
+done
+
+debugfs_read "$LEGACY" legacy.dtb || fail "cannot extract $LEGACY"
+debugfs_read "$NEW" new.dtb || fail "cannot extract $NEW"
+cmp -s legacy.dtb new.dtb || fail "legacy and current DTB copies differ"
+ok "legacy and current DTB copies are byte-identical"
+
+dtc -I dtb -O dts legacy.dtb > legacy.dts 2>dtc.err || {
+  sed -n '1,8p' dtc.err >&2
+  fail "dtc cannot decompile the DTB loaded by the verified bootloader"
+}
+for token in \
+    'compatible = "x-powers,ac200"' \
+    'compatible = "x-powers,ac200-ephy-package"' \
+    'compatible = "allwinner,sun50i-a64-emac"' \
+    'compatible = "ethernet-phy-id0044.1400"' \
+    'compatible = "pwm-clock"' \
+    'clock-frequency = <0x16e3600>' \
+    'pwms = <&r_pwm 0 42 0>' \
+    'pwm@1f80000'; do
+  grep -qF "$token" legacy.dts || fail "DTB missing required token: $token"
+  ok "DTB contains $token"
+done
+if grep -qF 'x-powers,xmii-rx-clock-inverted' legacy.dts; then
+  fail "DTB contains the physically disproven RX-clock inversion property"
+fi
+ok "DTB does not contain RX-clock inversion"
+
+debugfs_read /boot/armbianEnv.txt armbianEnv.txt || fail "cannot read armbianEnv.txt"
+grep -qxF 'fdtfile=allwinner/sun50i-h64-remix-mini.dtb' armbianEnv.txt \
+  || fail "armbianEnv.txt does not select the current Remix mini DTB"
+ok "armbianEnv.txt selects the current Remix mini DTB"
+
+echo "=== kernel modules ==="
+MODULE_NAMES=$(list_dir /usr/lib/modules)
+VERSION_COUNT=$(grep -Ec '^[0-9][0-9A-Za-z.+_-]*$' <<< "$MODULE_NAMES" || true)
+[ "$VERSION_COUNT" -eq 1 ] \
+  || fail "expected exactly one versioned /usr/lib/modules directory, found $VERSION_COUNT"
+KVER=$(grep -E '^[0-9][0-9A-Za-z.+_-]*$' <<< "$MODULE_NAMES")
+ok "kernel version directory: $KVER"
+path_exists "/usr/lib/modules/$KVER/modules.dep" || fail "modules.dep missing"
+mkdir -p modules
+debugfs -R "rdump /usr/lib/modules/$KVER $WORK/modules" "$ROOTFS" >/dev/null 2>&1
+for pattern in ac200.ko xpowers-acx00.ko '*8723bs*.ko'; do
+  FOUND=$(find modules -type f -name "$pattern" -print -quit)
+  [ -n "$FOUND" ] || fail "required kernel module missing: $pattern"
+  ok "$pattern exists"
+done
+LEGACY_KO=$(find modules -type f -name 'ac200-phy.ko' -print -quit)
+[ -z "$LEGACY_KO" ] || fail "legacy ac200-phy.ko is present in the rootfs"
+ok "legacy ac200-phy.ko is absent from the rootfs"
+
+echo "=== initramfs PHY driver selection ==="
+debugfs_read /boot/uInitrd uInitrd || fail "cannot extract /boot/uInitrd"
+if ! lsinitramfs uInitrd > initramfs.list 2>/dev/null; then
+  MAGIC=$(od -An -tx1 -N4 uInitrd | tr -d ' \n')
+  [ "$MAGIC" = "27051956" ] || fail "/boot/uInitrd is neither a plain initramfs nor a U-Boot legacy image"
+  dd if=uInitrd of=initrd.raw bs=64 skip=1 status=none
+  lsinitramfs initrd.raw > initramfs.list 2>/dev/null || fail "cannot list the initramfs payload"
+fi
+if grep -qE '/ac200-phy\.ko$' initramfs.list; then
+  fail "legacy ac200-phy.ko is present in the initramfs and can win early PHY binding"
+fi
+ok "legacy ac200-phy.ko is absent from the initramfs"
+grep -qE '/xpowers-acx00\.ko$' initramfs.list \
+  || fail "xpowers-acx00.ko is missing from the initramfs"
+ok "xpowers-acx00.ko is present in the initramfs"
+
+echo "=== kernel configuration ==="
+BOOT_NAMES=$(list_dir /boot)
+CFG_NAME=
+CFG_COUNT=0
+while IFS= read -r name; do
+  case "$name" in
+    "config-$KVER"|"config-$KVER.gz")
+      CFG_NAME="$name"
+      CFG_COUNT=$((CFG_COUNT + 1))
+      ;;
+  esac
+done <<< "$BOOT_NAMES"
+[ "$CFG_COUNT" -eq 1 ] \
+  || fail "expected exactly one /boot/config-$KVER[.gz] file, found $CFG_COUNT"
+gzip -dc < <(debugfs -R "cat /boot/$CFG_NAME" "$ROOTFS" 2>/dev/null) > kernel.config \
+  || fail "cannot decompress /boot/$CFG_NAME"
+[ -s kernel.config ] || fail "decompressed kernel configuration is empty"
+for want in \
+    CONFIG_MFD_AC200=m CONFIG_XPOWERS_ACX00_PHY=m \
+    CONFIG_PWM=y CONFIG_COMMON_CLK_PWM=y CONFIG_PWM_SUN4I=y \
+    CONFIG_STMMAC_ETH=y CONFIG_DWMAC_SUN8I=m \
+    CONFIG_RTL8723BS=m CONFIG_CFG80211=m CONFIG_MAC80211=m; do
+  grep -qxF "$want" kernel.config || fail "kernel configuration missing $want"
+  ok "$want"
+done
+grep -qxF '# CONFIG_AC200_PHY is not set' kernel.config \
+  || fail "legacy CONFIG_AC200_PHY is not disabled"
+ok "CONFIG_AC200_PHY is disabled"
+
+echo "=== SSH service ==="
+SSH_LIST=$(debugfs -R "ls -p /etc/systemd/system/multi-user.target.wants" "$ROOTFS" 2>/dev/null || true)
+if grep -qE 'ssh\.service|sshd\.service' <<< "$SSH_LIST"; then
+  ok "ssh.service is enabled for multi-user.target"
+else
+  fail "ssh.service is not enabled for multi-user.target"
+fi
+
+echo "IMAGE-BOOT-VERIFY-PASS"

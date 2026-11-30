@@ -1,0 +1,382 @@
+name: Build Armbian image (Remix mini, AC200 ethernet)
+
+permissions:
+  contents: write
+
+# 在 GitHub Actions 上用官方 armbian/build 源码编译 Remix mini 的完整 Armbian 镜像。
+# 方法论完全对齐 rk3399-mid-linux 的成功路径：
+#   官方 build + 官方 os + 本仓库 userpatches（板配置 / DTS / AC200 驱动 backport）
+# 目标：以太网（X-Powers AC200）在 mainline 6.18 下可驱动。
+#
+# 板级配置：armbian/userpatches/config/boards/remix-mini.csc
+# 驱动 backport：armbian/userpatches/kernel/archive/sunxi-6.18/00{01,02}-*.patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "用户空间发行版"
+        required: false
+        default: "trixie"
+        type: choice
+        options: [trixie, noble, bookworm]
+      desktop:
+        description: "构建桌面版（默认 minimal CLI）"
+        required: false
+        default: false
+        type: boolean
+  push:
+    paths:
+      - "armbian/**"
+      - ".github/workflows/build-armbian.yml"
+    branches: [main]
+
+concurrency:
+  group: armbian-remix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Armbian Remix mini (${{ inputs.release || 'trixie' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      # ---------- 1. 三方源码 ----------
+      - name: Checkout this repo (customisations)
+        uses: actions/checkout@v4
+        with:
+          path: custom
+          fetch-depth: 1
+
+      - name: Checkout Armbian build framework
+        uses: actions/checkout@v4
+        with:
+          repository: armbian/build
+          ref: main
+          path: build
+          fetch-depth: 1
+
+      - name: Checkout Armbian os (userspace / packages)
+        uses: actions/checkout@v4
+        with:
+          repository: armbian/os
+          path: os
+          fetch-depth: 1
+
+      # ---------- 2. 拼 userpatches ----------
+      - name: Prepare userpatches
+        run: |
+          set -euo pipefail
+          mkdir -pv build/userpatches
+          if [ -d os/userpatches ]; then
+            rsync -a os/userpatches/ build/userpatches/
+          fi
+          rsync -a custom/armbian/userpatches/ build/userpatches/
+          echo "=== userpatches 清单 ==="
+          find build/userpatches -type f | sort
+          echo
+          echo "=== 板级配置 ==="
+          head -30 build/userpatches/config/boards/remix-mini.csc
+          # 硬校验 DTS 落位目录名：Armbian sunxi-6.18 官方 0000.patching_config.yaml
+          # 的 dts-directories source 是 dt_64，copy_bare_files 只认这个名字。
+          # 放 dt/ 时内核会用主线自带同名 DTS（无 ac200 节点）→ 以太网 probe 不到。
+          DTCFG=build/patch/kernel/archive/sunxi-6.18/0000.patching_config.yaml
+          if [ -f "$DTCFG" ]; then
+            grep -q 'source: "dt_64"' "$DTCFG" \
+              || { echo "::error::官方 patching_config 里没有 dt_64 source，DTS 落位规则变了"; exit 1; }
+          fi
+          [ -f build/userpatches/kernel/archive/sunxi-6.18/dt_64/sun50i-h64-remix-mini.dts ] \
+            || { echo "::error::DTS 必须在 dt_64/ 目录（不是 dt/），否则不会被复制进内核树"; exit 1; }
+          echo "  OK   DTS 落位目录 dt_64/ 正确"
+
+      # ---------- 3. 主机依赖 ----------
+      - name: Install build requirements
+        run: |
+          set -euo pipefail
+          cd build
+          sudo ./compile.sh requirements
+          sudo chown -R "$USER:$USER" .
+
+      # ---------- 3.5 构建前预检（早失败）----------
+      # 用与构建完全相同的内核版本，在最小源码树上按序号 git apply 全部
+      # userpatches kernel/archive patch。任一失配立即失败，避免像 RK3399-MID
+      # 2026-11-17 那样等到编译第 8 分钟才暴露 hunk 失配。
+      - name: Preflight - verify kernel patches apply in order
+        run: |
+          set -euo pipefail
+          KVER=6.18.64
+          TREE="$RUNNER_TEMP/kpreflight"
+          mkdir -p "$TREE/drivers/mfd" "$TREE/drivers/net/phy"
+          BASE="https://raw.githubusercontent.com/gregkh/linux/v${KVER}"
+          curl -fsSL "$BASE/drivers/mfd/Kconfig"      -o "$TREE/drivers/mfd/Kconfig"
+          curl -fsSL "$BASE/drivers/mfd/Makefile"     -o "$TREE/drivers/mfd/Makefile"
+          curl -fsSL "$BASE/drivers/net/phy/Kconfig"  -o "$TREE/drivers/net/phy/Kconfig"
+          curl -fsSL "$BASE/drivers/net/phy/Makefile" -o "$TREE/drivers/net/phy/Makefile"
+          git -C "$TREE" init -q
+          git -C "$TREE" add -A
+          git -C "$TREE" -c user.email=a@b -c user.name=ci commit -qm base
+          echo "=== applying userpatches SEQUENTIALLY onto linux v${KVER} ==="
+          # 逐个真正 apply（累积到工作树），不能用 --check 独立检查：
+          # 历史 bug 正是"单独 apply 都 OK、顺序 apply 第二个 hunk 失配"。
+          for p in build/userpatches/kernel/archive/sunxi-6.18/*.patch; do
+            echo "--- $(basename "$p")"
+            git -C "$TREE" apply "$GITHUB_WORKSPACE/$p"
+          done
+          echo "All kernel userpatches applied cleanly, in order (git apply)."
+
+          # Armbian 真正构建用的是 GNU patch（不是 git apply），而它的内核树
+          # 在打 userpatches 前已过官方 patch 集，上下文可能与裸 gregkh 树不同。
+          # 再在独立副本上用 GNU patch 按序 apply 一次，确保 Build 阶段不会
+          # 到第 8 分钟才暴露 hunk 失配（2026-11-28 run 46159503642 的教训）。
+          TREE2="$RUNNER_TEMP/kpreflight-gnu"
+          cp -a "$TREE" "$TREE2"
+          git -C "$TREE2" reset --hard -q HEAD
+          git -C "$TREE2" clean -fdq
+          for p in build/userpatches/kernel/archive/sunxi-6.18/*.patch; do
+            echo "--- GNU patch: $(basename "$p")"
+            ( cd "$TREE2" && patch -p1 --batch --forward < "$GITHUB_WORKSPACE/$p" ) \
+              || { echo "::error::GNU patch 失败: $(basename "$p")"; exit 1; }
+          done
+          echo "All kernel userpatches applied cleanly, in order (GNU patch)."
+
+      # ---------- 4. 编译 ----------
+      - name: Build Armbian image
+        run: |
+          set -euo pipefail
+          cd build
+          ./compile.sh build \
+            BOARD=remix-mini \
+            BRANCH=current \
+            RELEASE="${{ inputs.release || 'trixie' }}" \
+            BUILD_DESKTOP="${{ inputs.desktop && 'yes' || 'no' }}" \
+            BUILD_MINIMAL="${{ inputs.desktop && 'no' || 'yes' }}" \
+            KERNELBRANCH=tag:v6.18.64 \
+            KERNEL_CONFIGURE=no \
+            COMPRESS_OUTPUTIMAGE=img \
+            SHARE_LOG=yes \
+            EXPERT=yes
+
+      # ---------- 5. 产物自检 ----------
+      # 硬校验以太网驱动符号与 .ko，防止 scripts/config 塞进去的依赖不满足
+      # 被 Kconfig 静默丢弃（RK3399-MID 的教训）。
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          rm -rf out
+          mkdir -p out
+          mapfile -t images < <(find build/output/images -maxdepth 1 -type f -name '*.img' -print | sort)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::expected exactly one Armbian image, found ${#images[@]}"; exit 1; }
+          IMG="${images[0]}"
+          cp -a "$IMG" out/
+          if [ -f "$IMG.txt" ]; then cp -a "$IMG.txt" out/; fi
+          cd out
+          rm -f SHA256SUMS
+          sha256sum -- *.img > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "=== out/ ==="
+          ls -la
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armbian-remix-mini-${{ github.run_number }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Verify artifacts
+        run: |
+          set -euo pipefail
+          cd build
+          echo "=== output/images ==="
+          ls -la output/images/ || true
+          echo
+          # family 是 sunxi64（arm64），包名 linux-image-current-sunxi64_*.deb；
+          # 用通配匹配，不限定具体 family 字符串（2026-11-28 教训：写死 sunxi
+          # 导致 Build 已成功但 Verify 误报失败，run 46163359805）。
+          mapfile -t kdebs < <(find output/debs -maxdepth 2 -type f -name 'linux-image-current-*.deb' -print | sort)
+          [ "${#kdebs[@]}" -eq 1 ] || { echo "::error::expected exactly one linux-image-current-* deb, found ${#kdebs[@]}"; exit 1; }
+          KDEB="${kdebs[0]}"
+          echo "--- 内核 deb: $KDEB"
+          mkdir -p kpkg && dpkg-deb -x "$KDEB" kpkg
+          KCFG=$(find kpkg -name 'config-6.18*' -print -quit)
+          [ -n "$KCFG" ] || { echo "::error::内核 deb 里没有 config-6.18*"; exit 1; }
+          echo "--- 使用 $KCFG"
+          # 联网双保险：以太网(AC200)+WiFi(rtl8723bs) 至少其一，实际上两个都要在。
+          # STMMAC/DWMAC_SUN8I 是 A64 GMAC glue（Armbian sunxi64 config 自带）。
+          net_fail=0
+          for want in \
+              CONFIG_MFD_AC200=m CONFIG_XPOWERS_ACX00_PHY=m \
+              CONFIG_PWM=y CONFIG_COMMON_CLK_PWM=y CONFIG_PWM_SUN4I=y \
+              CONFIG_STMMAC_ETH=y CONFIG_DWMAC_SUN8I=m \
+              CONFIG_RTL8723BS=m CONFIG_CFG80211=m CONFIG_MAC80211=m; do
+            if grep -qx "$want" "$KCFG"; then
+              echo "  OK   $want"
+            else
+              echo "::error::内核配置缺 $want（实际：$(grep -E "^#? ?${want%%=*}" "$KCFG" | head -1 || echo 符号不存在)）"
+              net_fail=1
+            fi
+          done
+          if grep -qx '# CONFIG_AC200_PHY is not set' "$KCFG"; then
+            echo "  OK   CONFIG_AC200_PHY 已关闭（避免旧驱动抢占 PHY）"
+          else
+            echo "::error::CONFIG_AC200_PHY 未关闭，旧驱动可能抢占 AC200 PHY"
+            net_fail=1
+          fi
+          # rtl8723bs 驱动实际产出的 ko 名是 r8723bs.ko（不是 rtl8723bs.ko）。
+          # 用宽松匹配 *8723bs*.ko 兼容两种命名。
+          for ko in ac200.ko xpowers-acx00.ko '*8723bs*.ko'; do
+            FOUND=$(find kpkg -name "$ko" -print -quit)
+            if [ -n "$FOUND" ]; then
+              echo "  OK   $ko 存在"
+            else
+              echo "::error::没产出 $ko，AC200/r8723bs 驱动未编（SSH 联网无保障）"
+              net_fail=1
+            fi
+          done
+          LEGACY_KO=$(find kpkg -name 'ac200-phy.ko' -print -quit)
+          if [ -n "$LEGACY_KO" ]; then
+            echo "::error::内核 deb 仍含旧 ac200-phy.ko，会与新驱动竞争同一个 AC200 PHY"
+            net_fail=1
+          else
+            echo "  OK   旧 ac200-phy.ko 不存在"
+          fi
+          [ "$net_fail" = "0" ] || exit 1
+
+          mapfile -t images < <(find out -maxdepth 1 -type f -name '*.img' -print | sort)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::collected output must contain exactly one .img"; exit 1; }
+          IMG="${images[0]}"
+          echo "=== $IMG 头部 ==="
+          python3 - "$IMG" <<'PY'
+          import sys, os
+          p=sys.argv[1]; f=open(p,'rb')
+          for lba,name in [(0,'MBR'),(1,'LBA1'),(16,'8KiB 引导位(TOC0/eGON)')]:
+              f.seek(lba*512); d=f.read(16)
+              print(f"  LBA {lba:>3} {name:<24} {d.hex(' ')}")
+          print(f"  image size = {os.path.getsize(p)/1048576:.1f} MiB")
+          PY
+
+          # DTB 节点硬校验：从编译产物里反编译，确认 AC200/EMAC 节点真的进了 dtb。
+          echo "=== DTB 节点校验 ==="
+          DTB=$(find kpkg -name 'sun50i-h64-remix-mini.dtb' -print -quit)
+          if [ -z "$DTB" ]; then
+            echo "::error::内核 deb 里没有 sun50i-h64-remix-mini.dtb（BOOT_FDT_FILE 未生效？）"
+            exit 1
+          fi
+          echo "--- 使用 $DTB"
+          # 优先用 dtb 反编译查节点；runner 没装 dtc 时退回二进制 strings 查
+          # （ compatible 字符串在 dtb 的 string table 里是明文）。
+          if command -v dtc >/dev/null 2>&1; then
+            DTS_TXT=$(dtc -I dtb -O dts "$DTB" 2>/dev/null)
+          else
+            echo "::warning::runner 无 dtc，改用 strings 查节点"
+            DTS_TXT=$(strings "$DTB")
+          fi
+          for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac" "ethernet-phy-id0044.1400" "pwm-clock" "pwm@1f80000"; do
+            # ★ 不用 printf | grep -q：grep -q 命中即关管道，printf 收到 SIGPIPE
+            #   提前终止 → 大文本时分批误判"缺节点"（run 46168262102 假阴性的根因）。
+            #   here-string 无管道，可靠。
+            if grep -qF "$node" <<< "$DTS_TXT"; then
+              echo "  OK   DTB 含 $node"
+            else
+              echo "::error::DTB 缺节点 $node（以太网将不可用）"
+              net_fail=1
+            fi
+          done
+          if grep -qF 'x-powers,xmii-rx-clock-inverted' <<< "$DTS_TXT"; then
+            echo "::error::DTB 仍含已实机证伪的 RX inversion"
+            net_fail=1
+          else
+            echo "  OK   DTB 不含 RX inversion"
+          fi
+          [ "$net_fail" = "0" ] || exit 1
+
+      # 内核 deb 里有正确 DTB，不代表 U-Boot 实际读取的 /boot 路径也有。
+      # 发布前从最终 img 提取真实 rootfs，硬校验新旧两条 DTB 路径、字节一致性、
+      # AC200/PWM-clock 节点、模块、内核配置与 SSH 自启。
+      - name: Verify final image boot filesystem
+        run: |
+          set -euo pipefail
+          if ! command -v debugfs >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y e2fsprogs
+          fi
+          if ! command -v dtc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y device-tree-compiler
+          fi
+          if ! command -v lsinitramfs >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y initramfs-tools-core
+          fi
+          mapfile -t images < <(find out -maxdepth 1 -type f -name '*.img' -print | sort)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::final output must contain exactly one .img"; exit 1; }
+          IMG="${images[0]}"
+          ROOTFS="$RUNNER_TEMP/remix-rootfs.ext4"
+          read -r START SECTORS < <(python3 - "$IMG" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          img = sys.argv[1]
+          table = json.loads(subprocess.check_output(["sfdisk", "--json", img]))
+          parts = table["partitiontable"]["partitions"]
+          linux_types = {"83", "0fc63daf-8483-4772-8e79-3d69d8477de4"}
+          roots = [p for p in parts if p.get("name") == "rootfs" or str(p.get("type", "")).lower() in linux_types]
+          if not roots:
+              roots = parts
+          if not roots:
+              raise SystemExit("no partitions found")
+          p = max(roots, key=lambda item: int(item["size"]))
+          print(int(p["start"]), int(p["size"]))
+          PY
+          )
+          echo "=== inspect final rootfs: start=$START sectors=$SECTORS ==="
+          ROOTFS="$RUNNER_TEMP/remix-rootfs.ext4"
+          LOOP=""
+          cleanup_rootfs(){
+            if [ -n "$LOOP" ]; then sudo losetup -d "$LOOP" || true; fi
+            case "$ROOTFS" in
+              /dev/loop*) ;;
+              *) rm -f -- "$ROOTFS" ;;
+            esac
+          }
+          trap cleanup_rootfs EXIT
+          if LOOP=$(sudo losetup --read-only --find --show --offset "$((START * 512))" \
+              --sizelimit "$((SECTORS * 512))" "$IMG" 2>/dev/null); then
+            ROOTFS="$LOOP"
+            echo "  read-only loop view: $ROOTFS"
+          else
+            dd if="$IMG" of="$ROOTFS" bs=512 skip="$START" count="$SECTORS" status=none
+            echo "  extracted rootfs: $ROOTFS"
+          fi
+          bash custom/armbian/tools/verify_image_boot.sh "$ROOTFS"
+
+      - name: Publish armbian-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=armbian-latest
+          rm -rf release
+          mkdir release
+          cp -a out/*.img out/SHA256SUMS release/
+          if compgen -G 'out/*.img.txt' >/dev/null; then cp -a out/*.img.txt release/; fi
+          cd release
+          sha256sum -c SHA256SUMS
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          {
+            echo "Remix mini Armbian baseline"
+            echo
+            echo "Board: Remix mini (Allwinner H64)"
+            echo "Release: ${{ inputs.release || 'trixie' }}"
+            echo "Kernel: 6.18.64-current-sunxi64"
+            echo "Commit: ${{ github.sha }}"
+            echo
+            echo "SHA256:"
+            cat SHA256SUMS
+          } > /tmp/remix-release-notes.md
+          gh release create "$tag" ./* \
+            --title "Remix mini Armbian ($(date -u '+%Y-%m-%d %H:%M UTC'))" \
+            --notes-file /tmp/remix-release-notes.md
