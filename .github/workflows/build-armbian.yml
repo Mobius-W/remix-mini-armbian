@@ -1,5 +1,8 @@
 name: Build Armbian image (Remix mini, AC200 ethernet)
 
+permissions:
+  contents: write
+
 # 在 GitHub Actions 上用官方 armbian/build 源码编译 Remix mini 的完整 Armbian 镜像。
 # 方法论完全对齐 rk3399-mid-linux 的成功路径：
 #   官方 build + 官方 os + 本仓库 userpatches（板配置 / DTS / AC200 驱动 backport）
@@ -26,7 +29,7 @@ on:
     paths:
       - "armbian/**"
       - ".github/workflows/build-armbian.yml"
-    branches: [main]
+    branches: [main, production-main]
 
 concurrency:
   group: armbian-remix-${{ github.ref }}
@@ -172,12 +175,20 @@ jobs:
       - name: Collect artifacts
         run: |
           set -euo pipefail
+          rm -rf out
           mkdir -p out
-          find build/output/images -maxdepth 1 -type f -exec cp -a {} out/ \; || true
-          find build/output/debs -maxdepth 2 -type f -name '*.deb' -exec cp -a {} out/ \; || true
+          mapfile -t images < <(find build/output/images -maxdepth 1 -type f -name '*.img' -print | sort)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::expected exactly one Armbian image, found ${#images[@]}"; exit 1; }
+          IMG="${images[0]}"
+          cp -a "$IMG" out/
+          if [ -f "$IMG.txt" ]; then cp -a "$IMG.txt" out/; fi
+          cd out
+          rm -f SHA256SUMS
+          sha256sum -- *.img > SHA256SUMS
+          sha256sum -c SHA256SUMS
           echo "=== out/ ==="
-          ls -la out/
-          cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          ls -la
+          cat SHA256SUMS
 
       - uses: actions/upload-artifact@v4
         with:
@@ -196,14 +207,12 @@ jobs:
           # family 是 sunxi64（arm64），包名 linux-image-current-sunxi64_*.deb；
           # 用通配匹配，不限定具体 family 字符串（2026-11-28 教训：写死 sunxi
           # 导致 Build 已成功但 Verify 误报失败，run 46163359805）。
-          KDEB=$(ls output/debs/linux-image-current-*.deb 2>/dev/null | head -1 || true)
-          if [ -z "$KDEB" ]; then
-            echo "::error::没找到 linux-image-current-* deb（output/debs 列表见上）"
-            exit 1
-          fi
+          mapfile -t kdebs < <(find output/debs -maxdepth 2 -type f -name 'linux-image-current-*.deb' -print | sort)
+          [ "${#kdebs[@]}" -eq 1 ] || { echo "::error::expected exactly one linux-image-current-* deb, found ${#kdebs[@]}"; exit 1; }
+          KDEB="${kdebs[0]}"
           echo "--- 内核 deb: $KDEB"
           mkdir -p kpkg && dpkg-deb -x "$KDEB" kpkg
-          KCFG=$(find kpkg -name 'config-6.18*' | head -1 || true)
+          KCFG=$(find kpkg -name 'config-6.18*' -print -quit)
           [ -n "$KCFG" ] || { echo "::error::内核 deb 里没有 config-6.18*"; exit 1; }
           echo "--- 使用 $KCFG"
           # 联网双保险：以太网(AC200)+WiFi(rtl8723bs) 至少其一，实际上两个都要在。
@@ -230,17 +239,26 @@ jobs:
           # rtl8723bs 驱动实际产出的 ko 名是 r8723bs.ko（不是 rtl8723bs.ko）。
           # 用宽松匹配 *8723bs*.ko 兼容两种命名。
           for ko in ac200.ko xpowers-acx00.ko '*8723bs*.ko'; do
-            if find kpkg -name "$ko" | grep -q .; then
+            FOUND=$(find kpkg -name "$ko" -print -quit)
+            if [ -n "$FOUND" ]; then
               echo "  OK   $ko 存在"
             else
               echo "::error::没产出 $ko，AC200/r8723bs 驱动未编（SSH 联网无保障）"
               net_fail=1
             fi
           done
+          LEGACY_KO=$(find kpkg -name 'ac200-phy.ko' -print -quit)
+          if [ -n "$LEGACY_KO" ]; then
+            echo "::error::内核 deb 仍含旧 ac200-phy.ko，会与新驱动竞争同一个 AC200 PHY"
+            net_fail=1
+          else
+            echo "  OK   旧 ac200-phy.ko 不存在"
+          fi
           [ "$net_fail" = "0" ] || exit 1
 
-          IMG=$(ls output/images/*.img 2>/dev/null | head -1 || true)
-          [ -n "$IMG" ] || { echo "::error::output/images 下没有 .img"; exit 1; }
+          mapfile -t images < <(find ../out -maxdepth 1 -type f -name '*.img' -print | sort)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::collected output must contain exactly one .img"; exit 1; }
+          IMG="${images[0]}"
           echo "=== $IMG 头部 ==="
           python3 - "$IMG" <<'PY'
           import sys, os
@@ -253,7 +271,7 @@ jobs:
 
           # DTB 节点硬校验：从编译产物里反编译，确认 AC200/EMAC 节点真的进了 dtb。
           echo "=== DTB 节点校验 ==="
-          DTB=$(find kpkg -name 'sun50i-h64-remix-mini.dtb' | head -1 || true)
+          DTB=$(find kpkg -name 'sun50i-h64-remix-mini.dtb' -print -quit)
           if [ -z "$DTB" ]; then
             echo "::error::内核 deb 里没有 sun50i-h64-remix-mini.dtb（BOOT_FDT_FILE 未生效？）"
             exit 1
@@ -267,7 +285,7 @@ jobs:
             echo "::warning::runner 无 dtc，改用 strings 查节点"
             DTS_TXT=$(strings "$DTB")
           fi
-          for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac" "pwm-clock" "s_pwm"; do
+          for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac" "ethernet-phy-id0044.1400" "pwm-clock" "pwm@1f03800"; do
             # ★ 不用 printf | grep -q：grep -q 命中即关管道，printf 收到 SIGPIPE
             #   提前终止 → 大文本时分批误判"缺节点"（run 46168262102 假阴性的根因）。
             #   here-string 无管道，可靠。
@@ -286,4 +304,84 @@ jobs:
           fi
           [ "$net_fail" = "0" ] || exit 1
 
-      # ---------- 6. 产物收集 ----------
+      # 内核 deb 里有正确 DTB，不代表 U-Boot 实际读取的 /boot 路径也有。
+      # 发布前从最终 img 提取真实 rootfs，硬校验新旧两条 DTB 路径、字节一致性、
+      # AC200/PWM-clock 节点、模块、内核配置与 SSH 自启。
+      - name: Verify final image boot filesystem
+        run: |
+          set -euo pipefail
+          if ! command -v debugfs >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y e2fsprogs
+          fi
+          if ! command -v dtc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y device-tree-compiler
+          fi
+          if ! command -v lsinitramfs >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y initramfs-tools-core
+          fi
+          mapfile -t images < <(find out -maxdepth 1 -type f -name '*.img' -print | sort)
+          [ "${#images[@]}" -eq 1 ] || { echo "::error::final output must contain exactly one .img"; exit 1; }
+          IMG="${images[0]}"
+          ROOTFS="$RUNNER_TEMP/remix-rootfs.ext4"
+          read -r START SECTORS < <(python3 - "$IMG" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          img = sys.argv[1]
+          table = json.loads(subprocess.check_output(["sfdisk", "--json", img]))
+          parts = table["partitiontable"]["partitions"]
+          linux_types = {"83", "0fc63daf-8483-4772-8e79-3d69d8477de4"}
+          roots = [p for p in parts if p.get("name") == "rootfs" or str(p.get("type", "")).lower() in linux_types]
+          if not roots:
+              roots = parts
+          if not roots:
+              raise SystemExit("no partitions found")
+          p = max(roots, key=lambda item: int(item["size"]))
+          print(int(p["start"]), int(p["size"]))
+          PY
+          )
+          echo "=== inspect final rootfs: start=$START sectors=$SECTORS ==="
+          ROOTFS="$RUNNER_TEMP/remix-rootfs.ext4"
+          cleanup_rootfs(){ rm -f -- "$ROOTFS"; }
+          trap cleanup_rootfs EXIT
+          # Extract a plain filesystem image. A read-only loop view can become
+          # visible before the kernel has attached its block-size metadata,
+          # causing debugfs to report a missing ext4 root inode.
+          dd if="$IMG" of="$ROOTFS" bs=4M iflag=skip_bytes,count_bytes \
+            skip="$((START * 512))" count="$((SECTORS * 512))" status=none
+          [ "$(stat -c%s "$ROOTFS")" -eq $((SECTORS * 512)) ] \
+            || { echo "::error::extracted rootfs size mismatch"; exit 1; }
+          echo "  extracted rootfs: $ROOTFS"
+          bash custom/armbian/tools/verify_image_boot.sh "$ROOTFS"
+
+      - name: Publish armbian-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag=armbian-latest
+          rm -rf release
+          mkdir release
+          cp -a out/*.img out/SHA256SUMS release/
+          if compgen -G 'out/*.img.txt' >/dev/null; then cp -a out/*.img.txt release/; fi
+          cd release
+          sha256sum -c SHA256SUMS
+          gh release delete "$tag" --yes --cleanup-tag --repo Mobius-W/remix-mini-armbian 2>/dev/null || true
+          {
+            echo "Remix mini Armbian baseline"
+            echo
+            echo "Board: Remix mini (Allwinner H64)"
+            echo "Release: ${{ inputs.release || 'trixie' }}"
+            echo "Kernel: 6.18.64-current-sunxi64"
+            echo "Commit: ${{ github.sha }}"
+            echo
+            echo "SHA256:"
+            cat SHA256SUMS
+          } > /tmp/remix-release-notes.md
+          gh release create "$tag" ./* --repo Mobius-W/remix-mini-armbian \
+            --title "Remix mini Armbian ($(date -u '+%Y-%m-%d %H:%M UTC'))" \
+            --notes-file /tmp/remix-release-notes.md
