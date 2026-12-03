@@ -10,7 +10,7 @@
 
 / {
 	model = "Remix mini";
-	compatible = "remix,remix-mini", "allwinner,sun50i-h64",
+	compatible = "jide,remix-mini", "allwinner,sun50i-h64",
 		     "allwinner,sun50i-a64";
 
 	aliases {
@@ -426,4 +426,29 @@
 			reset-deassert-us = <50000>;
 		};
 	};
+};
+
+/*
+ * HDMI audio: board-level enable only.
+ *
+ * Mainline never merged an A64 HDMI sound card -- the 2020 series added only
+ * the I2S2 node (commit 796c994e) and its simple-audio-card was withdrawn by
+ * the author precisely because A64 needs non-standard TDM settings. The
+ * working path is the Armbian downstream one: the sun9i-hdmi-audio machine
+ * driver (CONFIG_SND_SUN9I_HDMI_AUDIO=y) binds the legacy
+ * allwinner,sun9i-a80-hdmi-audio card node and bakes in the required
+ * inverted frame clock + 2x32 slots. Armbian's 0013 patch enables i2s2 +
+ * sound_hdmi on 7 boards; remix-mini-pc was not in that list, so do it here.
+ *
+ * Do NOT convert sound_hdmi to simple-audio-card: that unbinds the machine
+ * driver and drops those compensations (verified 2026-12-03: clocks came up
+ * but hw_params still failed). Keep the node as provided by the dtsi and
+ * only flip status.
+ */
+&sound_hdmi {
+	status = "okay";
+};
+
+&i2s2 {
+	status = "okay";
 };
