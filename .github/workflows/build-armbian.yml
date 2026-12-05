@@ -304,6 +304,21 @@ jobs:
           fi
           [ "$net_fail" = "0" ] || exit 1
 
+          # 音频与 CMA 硬校验（2026-12-05）：320 MiB CMA 曾经只存在于设备 DTB，
+          # 每次重刷都静默丢失，Kodi 会以 DRM_IOCTL_MODE_CREATE_DUMB 失败。
+          # hdmi-sound 是让 card1 "sun50i-a64-hdmi" 注册成功的节点。
+          echo "=== CMA / HDMI 音频节点校验 ==="
+          audio_fail=0
+          for node in "linux,cma" "hdmi-sound" "sun50i-a64-hdmi" "i2s@1c22800"; do
+            if grep -qF "$node" <<< "$DTS_TXT"; then
+              echo "  OK   DTB 含 $node"
+            else
+              echo "::error::DTB 缺节点 $node（CMA 或 HDMI 声卡将不可用）"
+              audio_fail=1
+            fi
+          done
+          [ "$audio_fail" = "0" ] || exit 1
+
       # 内核 deb 里有正确 DTB，不代表 U-Boot 实际读取的 /boot 路径也有。
       # 发布前从最终 img 提取真实 rootfs，硬校验新旧两条 DTB 路径、字节一致性、
       # AC200/PWM-clock 节点、模块、内核配置与 SSH 自启。
