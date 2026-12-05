@@ -381,10 +381,26 @@ jobs:
           tag=armbian-latest
           rm -rf release
           mkdir release
-          cp -a out/*.img out/SHA256SUMS release/
+          # GitHub Release per-asset limit is 2 GiB (2147483648 bytes).
+          # The raw image is 2760 MiB (2.70 GiB) -> uploading it directly fails
+          # with HTTP 422 "size must be less than 2147483648" (seen 2026-12-04).
+          # Publish a zstd-compressed image instead; the CI artifact already
+          # proved the image compresses to ~805 MB.
+          command -v zstd >/dev/null || { sudo apt-get update && sudo apt-get install -y zstd; }
+          for img in out/*.img; do
+            zstd -f -T0 -q -o "release/$(basename "$img").zst" "$img"
+          done
+          cp -a out/SHA256SUMS release/
           if compgen -G 'out/*.img.txt' >/dev/null; then cp -a out/*.img.txt release/; fi
           cd release
-          sha256sum -c SHA256SUMS
+          # SHA256SUMS covers the raw .img (not shipped); add checksums for the
+          # actual .zst assets that ARE shipped, so downloaders can verify them.
+          sha256sum -- *.zst > SHA256SUMS-ZST
+          sha256sum -c SHA256SUMS-ZST
+          for z in *.zst; do
+            [ "$(stat -c%s "$z")" -lt 2147483648 ] \
+              || { echo "::error::compressed asset $z still >= 2 GiB"; exit 1; }
+          done
           gh release delete "$tag" --yes --cleanup-tag --repo Mobius-W/remix-mini-armbian 2>/dev/null || true
           {
             echo "Remix mini Armbian baseline"
@@ -394,7 +410,13 @@ jobs:
             echo "Kernel: 6.18.64-current-sunxi64"
             echo "Commit: ${{ github.sha }}"
             echo
-            echo "SHA256:"
+            echo "NOTE: image is published as .img.zst (GitHub Release 2 GiB per-asset limit)."
+            echo "Decompress with: zstd -d <file>.zst  ->  then dd the resulting .img to eMMC."
+            echo
+            echo "Compressed asset SHA256 (verify with sha256sum -c SHA256SUMS-ZST):"
+            cat SHA256SUMS-ZST
+            echo
+            echo "Raw .img SHA256 (check after decompression):"
             cat SHA256SUMS
           } > /tmp/remix-release-notes.md
           gh release create "$tag" ./* --repo Mobius-W/remix-mini-armbian \
