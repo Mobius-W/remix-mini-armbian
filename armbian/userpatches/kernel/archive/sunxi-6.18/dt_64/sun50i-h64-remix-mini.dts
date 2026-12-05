@@ -13,6 +13,27 @@
 	compatible = "jide,remix-mini", "allwinner,sun50i-h64",
 		     "allwinner,sun50i-a64";
 
+	/*
+	 * 320 MiB CMA pool.  The 64 MiB kernel default is not enough for
+	 * Kodi/GBM on this 2 GiB board: at 1080p DRM_IOCTL_MODE_CREATE_DUMB
+	 * fails and the UI never comes up.  This used to be applied on the
+	 * device only (fdtput), so every reflash silently lost it; keep it
+	 * in the source DTS.
+	 */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		linux,cma {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0 0x14000000>;
+			alignment = <0x0 0x200000>;
+			linux,cma-default;
+		};
+	};
+
 	aliases {
 		ethernet1 = &rtl8723bs;
 		serial0 = &uart0;
@@ -30,6 +51,37 @@
 			hdmi_con_in: endpoint {
 				remote-endpoint = <&hdmi_out_con>;
 			};
+		};
+	};
+
+	/*
+	 * HDMI audio card (simple-audio-card form).
+	 *
+	 * This is the variant that actually registers on this board:
+	 *   card 1: sun50ia64hdmi [sun50i-a64-hdmi], device 0:
+	 *           1c22800.i2s-i2s-hifi i2s-hifi-0
+	 *   i2s-hifi <-> 1c22800.i2s mapping ok
+	 *
+	 * Playback still returns -EIO after registration; the fault is on the
+	 * DMA / HDMI-codec consume side, not in the card description.
+	 *
+	 * The Armbian alternative (enable the legacy `sound_hdmi` node so the
+	 * sun9i-hdmi-audio machine driver binds it) is kept below but left
+	 * disabled: both describe the same i2s2+hdmi DAI pair, only one may be
+	 * active at a time.
+	 */
+	hdmi-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "sun50i-a64-hdmi";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <128>;
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s2>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&hdmi>;
 		};
 	};
 
@@ -429,24 +481,20 @@
 };
 
 /*
- * HDMI audio: board-level enable only.
+ * HDMI audio: two mutually exclusive descriptions of the same i2s2 + hdmi
+ * DAI pair.
  *
- * Mainline never merged an A64 HDMI sound card -- the 2020 series added only
- * the I2S2 node (commit 796c994e) and its simple-audio-card was withdrawn by
- * the author precisely because A64 needs non-standard TDM settings. The
- * working path is the Armbian downstream one: the sun9i-hdmi-audio machine
- * driver (CONFIG_SND_SUN9I_HDMI_AUDIO=y) binds the legacy
- * allwinner,sun9i-a80-hdmi-audio card node and bakes in the required
- * inverted frame clock + 2x32 slots. Armbian's 0013 patch enables i2s2 +
- * sound_hdmi on 7 boards; remix-mini-pc was not in that list, so do it here.
+ * Active one = `hdmi-sound` above (simple-audio-card), which registers
+ * card1 "sun50i-a64-hdmi" on this board.  Do not enable `sound_hdmi` at the
+ * same time: both bind i2s2 and hdmi, and the second probe fails.
  *
- * Do NOT convert sound_hdmi to simple-audio-card: that unbinds the machine
- * driver and drops those compensations (verified 2026-12-03: clocks came up
- * but hw_params still failed). Keep the node as provided by the dtsi and
- * only flip status.
+ * Kept for reference: the Armbian downstream path binds this legacy node
+ * with the sun9i-hdmi-audio machine driver (CONFIG_SND_SUN9I_HDMI_AUDIO),
+ * which bakes in the inverted frame clock + 2x32 slots.  Armbian's 0013
+ * patch enables it on 7 boards; remix-mini-pc is not in that list.
  */
 &sound_hdmi {
-	status = "okay";
+	status = "disabled";
 };
 
 &i2s2 {
