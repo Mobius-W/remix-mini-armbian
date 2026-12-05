@@ -91,6 +91,17 @@ HOST=user@host IMG=/path/to/Armbian.img bash armbian/tools/verify_armbian_ci.sh
 
 已测基线为 2 GB 内存 + 16 GB eMMC。1+8G 使用相同 SoC、DTS、引导链和驱动，但无实机验证。
 
+## 板载能力（2026-12-05 实测）
+
+| 能力 | 状态 |
+| --- | --- |
+| 硬件解码（cedrus） | ✅ GStreamer `v4l2slh264dec`/`v4l2slh265dec`，720p H.264 10s ≈ 0.8 s（Kodi 同时在前台） |
+| Kodi 21.2（GBM） | ✅ 需 320 MiB CMA + `HOME` 环境变量，`kodi.service` 见文档 |
+| HDMI 声卡 | ✅ 注册成功（`card 1: sun50ia64hdmi`，`simple-audio-card`）；❌ 播放仍 EIO |
+| 以太网 | ✅ AC200 100 Mb/s Full |
+
+细节与复现命令见 [docs/机顶盒能力-硬解与音频.md](docs/机顶盒能力-硬解与音频.md)。
+
 ## 致谢
 
 [Armbian build](https://github.com/armbian/build)、[Armbian os](https://github.com/armbian/os)、Linux sunxi / U-Boot / TF-A 社区，以及上游 AC200 MFD/PHY 作者。
