@@ -124,6 +124,21 @@ if cells(pwm, "phandle") != [pwms[0]]:
 if 'status = "okay"' not in pwm:
     raise SystemExit("R_PWM controller is not enabled")
 print("  OK   ac200-clk uses enabled R_PWM channel 0 with a 42 ns period at 24 MHz")
+
+# HDMI audio: the legacy sound_hdmi node is the only description that makes
+# sound on this board (sun9i-hdmi-audio machine driver, card1 = sun9ihdmi).
+# The simple-audio-card hdmi-sound node registers a card but stays silent, so
+# it must be disabled. Both claim i2s2 + hdmi, only one may be okay.
+sound_hdmi = node("sound_hdmi")
+if "allwinner,sun9i-a80-hdmi-audio" not in sound_hdmi:
+    raise SystemExit("sound_hdmi node is not the sun9i-a80-hdmi-audio card")
+if 'status = "okay"' not in sound_hdmi:
+    raise SystemExit("sound_hdmi is not enabled (HDMI audio would be silent)")
+if 'status = "disabled"' not in node("hdmi-sound"):
+    raise SystemExit("hdmi-sound simple-card node is enabled and will steal i2s2+hdmi")
+if 'status = "okay"' not in node("i2s@1c22800"):
+    raise SystemExit("i2s2 is not enabled")
+print("  OK   HDMI audio: sound_hdmi = okay, hdmi-sound = disabled, i2s2 = okay")
 PY
 if grep -qF 'x-powers,xmii-rx-clock-inverted' legacy.dts; then
   fail "DTB contains the physically disproven RX-clock inversion property"

@@ -62,20 +62,18 @@
 	};
 
 	/*
-	 * HDMI audio card (simple-audio-card form).
+	 * HDMI audio (simple-audio-card form) — DISABLED, kept as a trap marker.
 	 *
-	 * This is the variant that actually registers on this board:
-	 *   card 1: sun50ia64hdmi [sun50i-a64-hdmi], device 0:
-	 *           1c22800.i2s-i2s-hifi i2s-hifi-0
-	 *   i2s-hifi <-> 1c22800.i2s mapping ok
+	 * On 6.18 this simple-audio-card variant registers card1
+	 * "sun50i-a64-hdmi" but never makes sound: it lacks the frame-clock
+	 * inversion and 2x32-slot layout that the HDMI block on this SoC
+	 * needs.  The working description is the legacy `sound_hdmi` node
+	 * (compatible allwinner,sun9i-a80-hdmi-audio) enabled at the bottom
+	 * of this file, which binds sun9i-hdmi-audio.c and gives
+	 * card1 "sun9ihdmi".
 	 *
-	 * Playback still returns -EIO after registration; the fault is on the
-	 * DMA / HDMI-codec consume side, not in the card description.
-	 *
-	 * The Armbian alternative (enable the legacy `sound_hdmi` node so the
-	 * sun9i-hdmi-audio machine driver binds it) is kept below but left
-	 * disabled: both describe the same i2s2+hdmi DAI pair, only one may be
-	 * active at a time.
+	 * Both nodes claim the same i2s2 + hdmi DAI pair; only one may be
+	 * okay at a time, and it must be `sound_hdmi`.
 	 */
 	hdmi-sound {
 		compatible = "simple-audio-card";
@@ -90,6 +88,8 @@
 		simple-audio-card,codec {
 			sound-dai = <&hdmi>;
 		};
+
+		status = "disabled";
 	};
 
 	reg_vcc5v: regulator-5v {
@@ -488,20 +488,22 @@
 };
 
 /*
- * HDMI audio: two mutually exclusive descriptions of the same i2s2 + hdmi
- * DAI pair.
+ * HDMI audio: the working description is this legacy node, bound by the
+ * sun9i-hdmi-audio machine driver (CONFIG_SND_SUN9I_HDMI_AUDIO=y, builtin
+ * in the Armbian sunxi64 config).  It bakes in the inverted frame clock and
+ * the 2x32-slot layout that dw-hdmi on A64/H64 needs; the simple-audio-card
+ * node above cannot replace it (registered, but no sound).
  *
- * Active one = `hdmi-sound` above (simple-audio-card), which registers
- * card1 "sun50i-a64-hdmi" on this board.  Do not enable `sound_hdmi` at the
- * same time: both bind i2s2 and hdmi, and the second probe fails.
+ * Verified on-device 2026-12-07: card1 goes from "sun50ia64hdmi" to
+ * "sun9ihdmi" and `aplay -D plughw:1,0` returns 0 with the TV audible.
+ * The 48 kHz/16-bit path must stay on plughw (32-bit slots) because
+ * sun4i-i2s cannot derive an integer BCLK divider for 16-bit slots.
  *
- * Kept for reference: the Armbian downstream path binds this legacy node
- * with the sun9i-hdmi-audio machine driver (CONFIG_SND_SUN9I_HDMI_AUDIO),
- * which bakes in the inverted frame clock + 2x32 slots.  Armbian's 0013
- * patch enables it on 7 boards; remix-mini-pc is not in that list.
+ * This used to be a post-flash `fdtput` on /boot/dtb, i.e. every reflash
+ * silently lost HDMI audio.  Keep it in the source DTS.
  */
 &sound_hdmi {
-	status = "disabled";
+	status = "okay";
 };
 
 &i2s2 {

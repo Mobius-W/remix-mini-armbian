@@ -53,7 +53,7 @@
 | 有线网卡 | X-Powers AC200，10/100 Mbps，RMII | `ac200.ko`（MFD）+ `xpowers-acx00.ko`（PHY） | ✅ 100 Mb/s Full；旧 `ac200-phy.ko` 禁用 |
 | Wi-Fi / 蓝牙 | Realtek RTL8723BS（SDIO） | `r8723bs.ko` | ✅ Wi-Fi 联网；蓝牙控制器与固件正常 |
 | 模拟音频 | 全志内置 codec（3.5 mm） | `sun8i-codec` + `sun4i-i2s` | ✅ `rc=0`，需 BL31 补 `DMA_SEC` |
-| HDMI 音频 | 全志 HDMI audio（i2s2） | `sun9i-hdmi-audio`（machine driver） | ✅ `rc=0`；镜像内是 simple-card，刷机后按文档改 DTB 或直接 fdtput |
+| HDMI 音频 | 全志 HDMI audio（i2s2） | `sun9i-hdmi-audio`（machine driver，内建） | ✅ `rc=0`；板级 DTS 已内建 `sound_hdmi=okay` / `hdmi-sound=disabled`，刷完即可用 |
 | 显示 | DesignWare HDMI TX | `dw-hdmi` | ✅ 1080p60；⚠️ 4K 上限 30 Hz，部分电视花屏 |
 | DMA | 全志 DMA（8 通道） | `sun6i-dma` | ✅ 需 BL31 写 `DMA_SEC=0xff`，否则 `-EIO` |
 | 电源 | X-Powers AXP803 | `axp20x` | ✅ |

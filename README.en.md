@@ -52,7 +52,7 @@ This repository provides board patches, host flashing scripts, and Armbian image
 | Wired Ethernet | X-Powers AC200, 10/100 Mbps, RMII | `ac200.ko` (MFD) + `xpowers-acx00.ko` (PHY) | 100 Mb/s Full; legacy `ac200-phy.ko` disabled |
 | Wi-Fi / Bluetooth | Realtek RTL8723BS (SDIO) | `r8723bs.ko` | Wi-Fi connected; Bluetooth controller and firmware OK |
 | Analog audio | SoC internal codec (3.5 mm) | `sun8i-codec` + `sun4i-i2s` | `rc=0`, requires the BL31 `DMA_SEC` fix |
-| HDMI audio | Allwinner HDMI audio (i2s2) | `sun9i-hdmi-audio` | `rc=0`; the image ships a simple-card node, switch the DTB as documented |
+| HDMI audio | Allwinner HDMI audio (i2s2) | `sun9i-hdmi-audio` (builtin) | `rc=0`; the board DTS ships `sound_hdmi=okay` / `hdmi-sound=disabled`, works right after flashing |
 | Display | DesignWare HDMI TX | `dw-hdmi` | 1080p60; 4K limited to 30 Hz, some TVs show artifacts |
 | DMA | Allwinner DMA (8 channels) | `sun6i-dma` | Needs `DMA_SEC=0xff` from BL31, otherwise `-EIO` |
 | Power | X-Powers AXP803 | `axp20x` | OK |

@@ -25,7 +25,7 @@
 | Wi-Fi | **Realtek RTL8723BS** @ SDIO `mmc1` | `rtl8723bs.ko` | ✅ | `wlan0`，以太网故障时兜底 |
 | PMIC | **X-Powers AXP803** @ RSB | `axp20x` / `axp803` | ✅ | vdd-cpux / vcc-dram / vcc-wifi |
 | 音频（3.5 mm） | **sun8i-codec** @ `0x1c22e00` + 模拟块 `0x1f015c0`，I2S0 | `sun8i-codec` + simple-card（`sun50ia64audio`） | ✅ | `aplay -D hw:0,0` rc=0；ALSA 音量默认静音，需手动置 0 dB |
-| 音频（HDMI） | **sun9i-hdmi-audio** + I2S2 @ `0x1c22800` | `sun9i-hdmi-audio`（Armbian patch，内建） | ✅ | `aplay -D plughw:1,0` rc=0；**DTB 改动不在 CI 镜像里**，刷机后按指南改 |
+| 音频（HDMI） | **sun9i-hdmi-audio** + I2S2 @ `0x1c22800` | `sun9i-hdmi-audio`（Armbian patch，内建） | ✅ | `aplay -D plughw:1,0` rc=0；板级 DTS 已内建 `sound_hdmi=okay`，刷完不用改 |
 | DMA | **sun6i-dma** @ `0x1c02000`，8 通道，GIC SPI 82 | `sun6i-dma`（内建） | ✅ | 需 BL31 先开 `CCU+0x60` bit6 再写 `DMA_SEC=0xff` |
 | HDMI 输出 | **dw-hdmi** | `dw-hdmi` + `lima` | ⚠️ | 1080p60 稳；4K 上限 30 Hz，部分电视花屏 |
 | eMMC | 16 GB（2+16）@ `mmc2`，HS200/HS400 | `mmc-sunxi` | ✅ | BROM 从 sector16 读 TOC0；rootfs 在 `mmcblk2p1` |
@@ -240,7 +240,7 @@ bash armbian/tools/preflight.sh              # 确认能 apply
 
 1. **引导链**：BootROM 只认 TOC0（sector16）。CI 镜像自带 eGON SPL，必须按 `docs/引导说明.md` 走 5.1 root → UMS → 整盘 dd → TOC0-DTB 四步；不要从 FEL 直接拉 UMS（本板 warm reset 会回 BROM）。
 2. **以太网**：生产配置必须 `CONFIG_AC200_PHY=n`，旧 `ac200-phy.ko` 不能进 deb/rootfs/initramfs，否则与新 PHY 驱动抢同一个 ID。`x-powers,xmii-rx-clock-inverted` 已证伪，不要加回。IP 由 DHCP 分配，历史 102/103/104 都出现过，别写死。
-3. **内核升级**：`linux-dtb` 包不含本板 DTB，升级会从 `/root/dtb-6.18.64.patched.bak` 恢复；`el3probe.ko` 需按 vermagic 重编。
+3. **内核升级**：`linux-dtb` 会用源码编出的本板 DTB 覆盖 `/boot/dtb/`（内容与本镜像一致，不用手工恢复）；TOC0 读的 `-pc` 兼容副本不会随包更新，DTS 改过就要重刷镜像。`el3probe.ko` 需按 vermagic 重编。
 4. **硬解依赖第三方 ffmpeg 降级**：7.1.3-v4l2request1 替代 trixie-security 的 7.1.6，会丢该版本安全修复；本机为内网播放盒，风险可接受。Kodi 升级后若 shim 失效，只退回软解，不会崩。
 5. **散热**：硬解后 CPU 大降但温度只降 5–8 °C（82–88 °C，关机线 105 °C），瓶颈转向 GPU / 无风扇机身；长时间播 1080i 建议加散热。
 6. **TF-A 热启动边界**：`bl31_warm_entrypoint()` 不重跑 `bl31_platform_setup()`；RMR 热启动若复位 DMA_SEC，需把 helper 挂到 warm entry 或保留 `el3probe.ko` 兜底。
