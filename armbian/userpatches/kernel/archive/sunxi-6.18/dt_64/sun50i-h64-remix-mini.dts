@@ -80,6 +80,7 @@
 		simple-audio-card,name = "sun50i-a64-hdmi";
 		simple-audio-card,format = "i2s";
 		simple-audio-card,mclk-fs = <128>;
+		status = "disabled";
 
 		simple-audio-card,cpu {
 			sound-dai = <&i2s2>;
@@ -88,8 +89,6 @@
 		simple-audio-card,codec {
 			sound-dai = <&hdmi>;
 		};
-
-		status = "disabled";
 	};
 
 	reg_vcc5v: regulator-5v {

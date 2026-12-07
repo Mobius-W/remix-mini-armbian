@@ -56,6 +56,13 @@ fi
 
 echo
 echo "=== [3] DTS 语法与 PWM-clock 约束（.66 的 dtc）==="
+# 属性写在子节点之后，dtc 只在内核构建里报 "Properties must precede subnodes"
+# （run 47836371940 就是这么白烧一轮）。这条不依赖 dtc，本地先卡住。
+if python3 "$(dirname "$0")/lint_dts.py" "$DTS"; then
+  ok "DTS 属性/子节点顺序、括号平衡"
+else
+  bad "DTS 静态 lint 失败（见上）"
+fi
 grep -qF 'compatible = "pwm-clock"' "$DTS" && ok "AC200 pwm-clock 节点" || bad "DTS 缺 pwm-clock"
 grep -qF 'pwms = <&r_pwm 0 42 0>' "$DTS" && ok "R_PWM ch0/PL10 42ns 周期" || bad "DTS 缺 R_PWM ch0/PL10 42ns 周期"
 grep -qF 'clocks = <&ac200_clk>' "$DTS" && ok "AC200 消费 pwm-clock" || bad "AC200 未消费 pwm-clock"
@@ -103,11 +110,11 @@ if [ -n "$DTC_HOST" ] && ssh -o BatchMode=yes -o ConnectTimeout=8 "$DTC_HOST" tr
         [ -n "$inc" ] || continue
         case "$inc" in
           *.dtsi)
-            [ -f "$TMP/dts/allwinner/$inc" ] || curl -fsSL --max-time 20 --noproxy '*' "$BASE/arch/arm64/boot/dts/allwinner/$inc" -o "$TMP/dts/allwinner/$inc" 2>/dev/null
+            [ -f "$TMP/dts/allwinner/$inc" ] || curl -fsSL --max-time 25 --retry 3 --retry-delay 4 --noproxy '*' "$BASE/arch/arm64/boot/dts/allwinner/$inc" -o "$TMP/dts/allwinner/$inc" 2>/dev/null
             ;;
           dt-bindings/*)
             mkdir -p "$TMP/dts/bindings/$(dirname "$inc")"
-            [ -f "$TMP/dts/bindings/$inc" ] || curl -fsSL --max-time 20 --noproxy '*' "$BASE/include/$inc" -o "$TMP/dts/bindings/$inc" 2>/dev/null
+            [ -f "$TMP/dts/bindings/$inc" ] || curl -fsSL --max-time 25 --retry 3 --retry-delay 4 --noproxy '*' "$BASE/include/$inc" -o "$TMP/dts/bindings/$inc" 2>/dev/null
             ;;
         esac
       done
@@ -121,13 +128,49 @@ if [ -n "$DTC_HOST" ] && ssh -o BatchMode=yes -o ConnectTimeout=8 "$DTC_HOST" tr
         case "$inc" in
           dt-bindings/*)
             mkdir -p "$TMP/dts/bindings/$(dirname "$inc")"
-            [ -f "$TMP/dts/bindings/$inc" ] || curl -fsSL --max-time 20 --noproxy '*' "$BASE/include/$inc" -o "$TMP/dts/bindings/$inc" 2>/dev/null
+            [ -f "$TMP/dts/bindings/$inc" ] || curl -fsSL --max-time 25 --retry 3 --retry-delay 4 --noproxy '*' "$BASE/include/$inc" -o "$TMP/dts/bindings/$inc" 2>/dev/null
             ;;
         esac
       done
     done < <(find "$TMP/dts/bindings" -type f -name '*.h')
   done
   echo "  收集到 $(find "$TMP/dts" -type f | wc -l | tr -d ' ') 个 include 文件"
+  # 板级 DTS 用了 &sound_hdmi，这个 label 只存在于 Armbian 的 megous/hdmi-audio-6.18
+  # 0012 patch 里（往 sun50i-a64.dtsi 注入 sound_hdmi 节点 + hdmi #sound-dai-cells）。
+  # 这里按同一内容往下载下来的 dtsi 里注入一份，否则本地编译会假失败
+  # "label or path sound_hdmi not found"。
+  python3 - "$TMP/dts/allwinner/sun50i-a64.dtsi" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+if "sound_hdmi:" in text:
+    sys.exit(0)
+stub = '''
+	sound_hdmi: sound_hdmi {
+		compatible = "allwinner,sun9i-a80-hdmi-audio",
+			     "allwinner,sun50i-a64-hdmi-audio";
+		status = "disabled";
+
+		codec {
+			sound-dai = <&hdmi>;
+		};
+
+		cpu {
+			sound-dai = <&i2s2>;
+		};
+	};
+'''
+idx = text.rstrip().rfind("\n};")
+if idx < 0:
+    sys.exit("cannot find root node end in %s" % path)
+text = text[:idx] + stub + text[idx:]
+marker = '\t\thdmi: hdmi@1ee0000 {\n'
+if marker in text and "#sound-dai-cells" not in text.split(marker, 1)[1][:200]:
+    text = text.replace(marker, marker + "\t\t\t#sound-dai-cells = <0>;\n", 1)
+open(path, "w", encoding="utf-8").write(text)
+print("  inject     sound_hdmi (Armbian 0012 equivalent) into sun50i-a64.dtsi")
+PY
   tar czf "$TMP/dts.tgz" -C "$TMP/dts" allwinner bindings
   remote_dir="/tmp/${TMP##*/}"
   scp -o BatchMode=yes -q "$TMP/dts.tgz" "$DTC_HOST:$remote_dir.tgz" 2>/dev/null
