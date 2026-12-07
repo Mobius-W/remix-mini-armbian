@@ -21,6 +21,20 @@ This directory adds the Remix mini board configuration, DTS and AC200 driver bac
 
 [Installation entry](../README.md) · [Flashing guide](docs/引导说明.en.md) · [Latest Release](https://github.com/Mobius-W/remix-mini-armbian/releases/latest)
 
+> **Status (2026-12-07):** AC200 100 Mb/s Full, 320 MiB CMA, 3.5 mm + HDMI audio, and H.264 hardware decode inside Kodi are all verified on hardware.
+> Deep Chinese docs: [`docs/新刷机者成功路径.md`](docs/新刷机者成功路径.md) (start here),
+> [`docs/适配过程-音频与硬解.md`](docs/适配过程-音频与硬解.md) (problem → root cause → fix → acceptance),
+> [`docs/CI-编译与两条路径.md`](docs/CI-编译与两条路径.md) (`full` vs `minimal` profiles).
+> CI is pinned to `armbian/build` and `armbian/os` at the 12-05 known-good commits: a newer upstream DTS
+> patch does not apply on 6.18.64 and used to break the build before the kernel stage.
+
+**Two build profiles.** `full` (`remix-mini`) keeps the whole Armbian `sunxi64-current` config and publishes
+`armbian-latest`; `minimal` (`remix-mini-minimal`) disables camera sensors, external DRM panels,
+unused sensors/RTC/touchscreen chips, unused filesystems and network offloads, and publishes
+`armbian-minimal-latest`. Both share the same DTS, AC200 backports and hard assertions.
+`minimal` measured 17.5% fewer `CC` and 27.8% fewer `LD`. Trigger with
+Actions → `Build Armbian image` → `profile`.
+
 > [!WARNING]
 > The sunxi-6.18 patch rules copy bare DTS files only from `dt_64/`. Putting the file in `dt/` silently uses the same-named mainline DTS and leaves the AC200 node missing.
 

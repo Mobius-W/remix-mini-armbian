@@ -20,16 +20,23 @@
 	 * device only (fdtput), so every reflash silently lost it; keep it
 	 * in the source DTS.
 	 */
+	/*
+	 * IMPORTANT: the cell counts here MUST match the root node's
+	 * #address-cells/#size-cells (both 1 on sun50i/A64).  Using 2/2 here
+	 * makes __reserved_mem_check_root() reject the whole node with
+	 * "unsupported node format, ignoring" and silently falls back to the
+	 * 64 MiB kernel default CMA.  Verified on-device 2026-12-05.
+	 */
 	reserved-memory {
-		#address-cells = <2>;
-		#size-cells = <2>;
+		#address-cells = <1>;
+		#size-cells = <1>;
 		ranges;
 
 		linux,cma {
 			compatible = "shared-dma-pool";
 			reusable;
-			size = <0x0 0x14000000>;
-			alignment = <0x0 0x200000>;
+			size = <0x14000000>;
+			alignment = <0x200000>;
 			linux,cma-default;
 		};
 	};

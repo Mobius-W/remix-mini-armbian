@@ -313,12 +313,16 @@ jobs:
             exit 1
           fi
           echo "--- 使用 $DTB"
-          # 优先用 dtb 反编译查节点；runner 没装 dtc 时退回二进制 strings 查
+          # 优先用 dtb 反编译查节点；runner 没装 dtc 时先装，装不上才退回 strings
           # （ compatible 字符串在 dtb 的 string table 里是明文）。
+          if ! command -v dtc >/dev/null 2>&1; then
+            sudo apt-get update >/dev/null 2>&1 || true
+            sudo apt-get install -y device-tree-compiler >/dev/null 2>&1 || true
+          fi
           if command -v dtc >/dev/null 2>&1; then
             DTS_TXT=$(dtc -I dtb -O dts "$DTB" 2>/dev/null)
           else
-            echo "::warning::runner 无 dtc，改用 strings 查节点"
+            echo "::warning::runner 无 dtc，改用 strings 查节点（reserved-memory 结构校验会跳过）"
             DTS_TXT=$(strings "$DTB")
           fi
           for node in "x-powers,ac200" "x-powers,ac200-ephy-package" "allwinner,sun50i-a64-emac" "ethernet-phy-id0044.1400" "pwm-clock" "pwm@1f03800"; do
@@ -353,6 +357,20 @@ jobs:
               audio_fail=1
             fi
           done
+          # ★ 2026-12-07：reserved-memory 的 #address-cells/#size-cells 必须与根节点一致（sun50i 是 1/1）。
+          #   写成 <2>/<2> 时内核 __reserved_mem_check_root() 直接丢弃整个节点（dmesg:
+          #   "invalid reg property in reserved memory node, skipping"）→ CMA 静默退回
+          #   64 MiB 内核默认值，Kodi 的 DRM dumb buffer 与 cedrus 硬解都会受影响。
+          #   历史镜像就是这么废掉的：节点在 dtb 里、grep 能命中，但内核根本不认。
+          if command -v dtc >/dev/null 2>&1; then
+            RM_BLOCK=$(awk '/reserved-memory \{/{f=1} f{print} f&&/^[[:space:]]*\};/{exit}' <<< "$DTS_TXT")
+            if grep -q '#address-cells = <0x01>' <<< "$RM_BLOCK" && grep -q '#size-cells = <0x01>' <<< "$RM_BLOCK"; then
+              echo "  OK   reserved-memory cells = 1/1（与根节点一致，320 MiB CMA 才会生效）"
+            else
+              echo "::error::reserved-memory cells 不是 1/1，内核会丢弃该节点，CMA 退回 64 MiB"
+              audio_fail=1
+            fi
+          fi
           [ "$audio_fail" = "0" ] || exit 1
 
       # 内核 deb 里有正确 DTB，不代表 U-Boot 实际读取的 /boot 路径也有。
