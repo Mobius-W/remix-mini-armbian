@@ -128,7 +128,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/cache/ccache
-          key: ${{ runner.os }}-ccache-${{ env.BUILD_PROFILE }}-6.18.64-${{ hashFiles('armbian/userpatches/**') }}-pinned
+          # 仓库 checkout 到 custom/，hashFiles 必须用 custom/ 前缀（否则永远得到空 hash）
+          key: ${{ runner.os }}-ccache-${{ env.BUILD_PROFILE }}-6.18.64-${{ hashFiles('custom/armbian/userpatches/**') }}-pinned
           restore-keys: |
             ${{ runner.os }}-ccache-${{ env.BUILD_PROFILE }}-6.18.64-
       - name: Configure ccache
@@ -177,7 +178,7 @@ jobs:
           echo "All kernel userpatches applied cleanly, in order (GNU patch)."
 
       # ---------- 4. 编译 ----------
-      - name: Build Armbian image (profile=${{ env.BUILD_PROFILE }})
+      - name: Build Armbian image (profile=${{ inputs.profile || 'full' }})
         run: |
           set -euo pipefail
           BOARD=remix-mini
