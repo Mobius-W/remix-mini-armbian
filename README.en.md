@@ -23,6 +23,10 @@
 
 This repository provides board patches, host flashing scripts, and Armbian images verified by CI. The installation path is Android 5.1 Root → UMS → full-image Armbian write, with no SD card required.
 
+> [!NOTE]
+> The project is **closed as of 2026-12-08**. `armbian-latest` (run `47839955377`) is the official baseline.
+> Kodi hardware decode (shim / rebuilt Kodi) and the eth0/DLNA setup are post-flash configuration, not part of the firmware build. See [`armbian/docs/结项-2026-12-08.md`](armbian/docs/结项-2026-12-08.md).
+
 **Start with [`armbian/docs/新刷机者成功路径.md`](armbian/docs/新刷机者成功路径.md)** (Chinese): the four flashing steps, the working audio + Kodi hardware-decode configuration, the pitfall list, and acceptance commands. Background on how the audio and decode fixes were derived is in [`armbian/docs/适配过程-音频与硬解.md`](armbian/docs/适配过程-音频与硬解.md). Full index: [`armbian/docs/README.md`](armbian/docs/README.md).
 
 [Download latest Release](https://github.com/Mobius-W/remix-mini-armbian/releases/latest) · [Flashing guide](armbian/docs/引导说明.en.md) · [Packaging notes](armbian/README.en.md)

@@ -23,6 +23,11 @@
 
 本仓库提供板级补丁、主机刷写脚本和经过 CI 校验的 Armbian 镜像。安装路径为 Android 5.1 Root → UMS → 整盘写入 Armbian，无需 SD 卡。
 
+> [!NOTE]
+> 项目已于 **2026-12-08 结项**。`armbian-latest`（run `47839955377`）为**正式基线**。
+> Kodi 硬解（shim / 重编 Kodi）与 eth0/DLNA 是刷机后配置，不在固件编译阶段；
+> 详见 [`armbian/docs/结项-2026-12-08.md`](armbian/docs/结项-2026-12-08.md)。
+
 **首次刷机从 [`armbian/docs/新刷机者成功路径.md`](armbian/docs/新刷机者成功路径.md) 开始**：四步刷机、双音频与 Kodi 硬解的成功配置、避坑清单、验收命令。
 想了解"为什么这么修"看 [`armbian/docs/适配过程-音频与硬解.md`](armbian/docs/适配过程-音频与硬解.md)。全部文档索引：[`armbian/docs/README.md`](armbian/docs/README.md)。
 

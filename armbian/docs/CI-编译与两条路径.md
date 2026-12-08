@@ -91,13 +91,15 @@ commit `7226c3c` 已修）。Armbian 构建在 Docker 内，真实 ccache 统计
   `.config` / `.ko` / DTB / rootfs 断言全部 `OK`，无真实 `##[error]`。
 - full 路径仍是 [run `47509821078`](https://github.com/Mobius-W/remix-mini-armbian/actions/runs/47509821078)
   验证过的 `armbian-latest`；钉死的上游 ref 就是该 run 使用的同一组 commit。
-- 镜像落地：2026-12-07 已把 minimal 产物下载到本机
-  `~/Downloads/Armbian/Remix mini/`，`.img.zst` / `.img` 双重 SHA256 校验通过
-  （`79eb1b5e…e47` / `07329d11…50ab`）。状态为**候选基线，待实机刷机验证后转正**；
-  现役救砖底包仍是 12-05 版 `c866a1f2…cc10`。
+- 镜像落地：2026-12-08 正式基线为 run `47839955377` / release `armbian-latest`
+  （commit `ae16de50`）：`.img.zst` 732,013,156 B / `e59974fc…cde4`，解压 `.img`
+  2,894,069,760 B / `218c009f…7a8d7`，与 release 的 `SHA256SUMS` 逐字节一致。
+  逐文件核对结果见 [`结项-2026-12-08.md`](结项-2026-12-08.md)。
 
 ## 6. 边界
 
-- 只裁剪内核 `.config`，不动 `customize-image.sh`（GStreamer 硬解栈、Kodi、ALSA 收尾）。
+- 只裁剪内核 `.config`，不动 `customize-image.sh`（GStreamer 硬解栈、ALSA 收尾）。
+- Kodi 硬解的用户态部分（LD_PRELOAD shim 或重编 `kodi-bin`）与 eth0/DLNA 配置
+  都在刷机后完成，**不进固件编译阶段**；见结项文档 §3。
 - `minimal` 是给这块 HDMI 盒子的专用路径；换板/加摄像头/加 4G 模块时不要用它，回 `full`。
 - ccache 只加速编译，不改变镜像内容语义；镜像是否可用仍由硬校验与实机播放共同判定。

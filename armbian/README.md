@@ -3,12 +3,13 @@
 > 目标：用 **3399mid 的成功方法论**（官方 armbian/build + 自建 userpatches + GitHub Actions）
 > 打包一份 Remix mini 可用的**最新 Armbian 固件**，让板载 X-Powers AC200 百兆网卡真正驱动起来。
 >
-> 状态（2026-12-07）：以太网 AC200 100Mb/s Full、CMA 320 MiB、3.5 mm + HDMI 双音频、
+> 状态（2026-12-08 **结项**）：以太网 AC200 100Mb/s Full、CMA 320 MiB、3.5 mm + HDMI 双音频、
 > Kodi 21.2 内 H.264 硬解（IPTV 1080i CPU 331–373% → 24–35%）均已实机闭环。
 > **新刷机者从 [`docs/新刷机者成功路径.md`](docs/新刷机者成功路径.md) 开始**；
 > 文档总索引见 [`docs/README.md`](docs/README.md)。CI 有 full / minimal 两条编译路径，
 > 见 [`docs/CI-编译与两条路径.md`](docs/CI-编译与两条路径.md)。
-> **镜像状态**：minimal 产物已下载校验，为候选基线（待刷机转正），见
+> **镜像状态**：release `armbian-latest`（run `47839955377`）为**正式基线**，逐文件核对与
+> 结项边界见 [`docs/结项-2026-12-08.md`](docs/结项-2026-12-08.md)；基线 SHA256 见
 > [`docs/新刷机者成功路径.md`](docs/新刷机者成功路径.md) §1.1。
 > **想看音频与硬解是怎么修好的**：[`docs/适配过程-音频与硬解.md`](docs/适配过程-音频与硬解.md)
 > ——按"现象 → 根因 → 修复 → 验收"写，不记弯路。
