@@ -250,12 +250,15 @@ jobs:
           echo "--- 使用 $KCFG"
           # 联网双保险：以太网(AC200)+WiFi(rtl8723bs) 至少其一，实际上两个都要在。
           # STMMAC/DWMAC_SUN8I 是 A64 GMAC glue（Armbian sunxi64 config 自带）。
+          # binder（redroid 内核侧要求）：主线 C binder 是 bool 只能内建 =y，
+          # 由两个 .csc 的 custom_kernel_config__remix_binder 注入。
           net_fail=0
           for want in \
               CONFIG_MFD_AC200=m CONFIG_XPOWERS_ACX00_PHY=m \
               CONFIG_PWM=y CONFIG_COMMON_CLK_PWM=y CONFIG_PWM_SUN4I=y \
               CONFIG_STMMAC_ETH=y CONFIG_DWMAC_SUN8I=m \
               CONFIG_RTL8723BS=m CONFIG_CFG80211=m CONFIG_MAC80211=m \
+              CONFIG_ANDROID_BINDER_IPC=y CONFIG_ANDROID_BINDERFS=y \
               CONFIG_VIDEO_SUNXI_CEDRUS=y CONFIG_DRM_LIMA=m \
               CONFIG_SND_SUN4I_I2S=y CONFIG_SND_SUN8I_CODEC=y \
               CONFIG_SND_SUN9I_HDMI_AUDIO=y \
@@ -449,6 +452,17 @@ jobs:
             || { echo "::error::extracted rootfs size mismatch"; exit 1; }
           echo "  extracted rootfs: $ROOTFS"
           bash custom/armbian/tools/verify_image_boot.sh "$ROOTFS"
+
+      # 内核 deb 走独立 artifact（不进 Release）：设备回线上后 gh run download
+      # 取回，设备端 dpkg -i 即可更新内核（binder 内建、无新增 .ko）。
+      # Release 路径保持原样（.img.zst），不触碰批量 publish 的 404 风险面。
+      - name: Upload kernel deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: armbian-remix-mini-kernel-${{ env.BUILD_PROFILE }}-${{ github.run_number }}
+          path: build/output/debs/linux-image-current-*.deb
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish armbian-latest release
         env:
