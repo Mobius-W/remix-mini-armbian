@@ -88,6 +88,18 @@ function custom_kernel_config__remix_binder() {
 	kernel_config_modifying_hashes+=("remix_binder=$(declare -f custom_kernel_config__remix_binder | sha256sum | cut -d ' ' -f1)")
 }
 
+# ---- 32 位 compat（redroid 跑 32 位 APK 的前提）----------------------------
+# 与 remix-mini.csc 中同名函数保持一致（两个 profile 都要能跑 32 位 APK）。
+# 根因见 remix-mini.csc 注释：redroid init 需要
+# /proc/sys/vm/mmap_rnd_compat_bits（仅 CONFIG_COMPAT=y 时存在），且
+# armeabi-v7a ELF 执行依赖 COMPAT。
+function custom_kernel_config__remix_compat32() {
+	opts_y+=(
+		CONFIG_COMPAT
+	)
+	kernel_config_modifying_hashes+=("remix_compat32=$(declare -f custom_kernel_config__remix_compat32 | sha256sum | cut -d ' ' -f1)")
+}
+
 # ---- 最小内核：只关掉本盒子完全用不到的模块 -------------------------------
 # 由 workflow_dispatch 的 profile=minimal 选择本板配置。full 路径仍用 remix-mini.csc，
 # 行为与 2026-12-05 成功镜像完全一致；这里不改任何“必须驱动”的符号，只裁剪

@@ -89,3 +89,17 @@ function custom_kernel_config__remix_binder() {
 	)
 	kernel_config_modifying_hashes+=("remix_binder=$(declare -f custom_kernel_config__remix_binder | sha256sum | cut -d ' ' -f1)")
 }
+
+# ---- 32 位 compat（redroid 跑 32 位 APK 的前提）----------------------------
+# 2026-12-19 实机证认：redroid:12 容器 init 读不到
+# /proc/sys/vm/mmap_rnd_compat_bits 即 signal 6 abort（该 sysctl 仅在
+# CONFIG_COMPAT=y 时存在），且 32 位 ELF exec 直接 Exec format error
+# （boringssl_self_test32）。设备内核配置为 # CONFIG_COMPAT is not set。
+# 目标 mytv APK 纯 armeabi-v7a，无 COMPAT 则装不上也跑不了。A53 硬件原生
+# 支持 AArch32 EL0，开启纯属增量，对启动链无风险。
+function custom_kernel_config__remix_compat32() {
+	opts_y+=(
+		CONFIG_COMPAT
+	)
+	kernel_config_modifying_hashes+=("remix_compat32=$(declare -f custom_kernel_config__remix_compat32 | sha256sum | cut -d ' ' -f1)")
+}
