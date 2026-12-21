@@ -47,7 +47,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      BUILD_PROFILE: ${{ inputs.profile || 'full' }}
+      # push = code-change fast verification -> minimal (fast, this board's
+      # driver set).  workflow_dispatch still defaults to full and can pick
+      # either explicitly via the profile input.
+      BUILD_PROFILE: ${{ inputs.profile || (github.event_name == 'push' && 'minimal' || 'full') }}
 
     steps:
       # ---------- 1. 三方源码 ----------
