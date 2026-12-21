@@ -100,19 +100,6 @@ function custom_kernel_config__remix_compat32() {
 	kernel_config_modifying_hashes+=("remix_compat32=$(declare -f custom_kernel_config__remix_compat32 | sha256sum | cut -d ' ' -f1)")
 }
 
-# ---- PSI pressure stall info（redroid 内 Android lmkd 存活的前提）-----------
-# 与 remix-mini.csc 中同名函数保持一致（两个 profile 都要 PSI）。
-# 本板 cgroup-v2 only，lmkd 无法走 cgroup-v1 vmpressure 回退；主线 6.18 也没有
-# ANDROID_LOW_MEMORY_KILLER。唯一有效开关是 CONFIG_PSI=y（/proc/pressure/memory）。
-# 不开 PSI：lmkd 启动即退出、每 5 秒重启刷屏（2026-12-21 实机 HDMI 日志）。
-# 详见 remix-mini.csc 同名函数的完整根因说明。
-function custom_kernel_config__remix_psi() {
-	opts_y+=(
-		CONFIG_PSI
-	)
-	kernel_config_modifying_hashes+=("remix_psi=$(declare -f custom_kernel_config__remix_psi | sha256sum | cut -d ' ' -f1)")
-}
-
 # ---- 最小内核：只关掉本盒子完全用不到的模块 -------------------------------
 # 由 workflow_dispatch 的 profile=minimal 选择本板配置。full 路径仍用 remix-mini.csc，
 # 行为与 2026-12-05 成功镜像完全一致；这里不改任何“必须驱动”的符号，只裁剪
