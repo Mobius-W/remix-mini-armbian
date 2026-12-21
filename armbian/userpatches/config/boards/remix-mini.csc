@@ -74,18 +74,3 @@ function custom_kernel_config__remix_ac200() {
 	)
 	kernel_config_modifying_hashes+=("remix_ac200=$(declare -f custom_kernel_config__remix_ac200 | sha256sum | cut -d ' ' -f1)")
 }
-
-# ---- Android binder（redroid 容器化 Android 的内核侧要求）------------------
-# 6.18.64 armbian/linux 主线 C binder（drivers/android: binder.c + binderfs.c，
-# 已对 tag v6.18.64 核实 Kconfig）。ANDROID_BINDER_IPC / ANDROID_BINDERFS 都是
-# bool——只能内建，不能 =m；依赖 MMU && NET，arm64 sunxi64 均满足。设备名列表
-# CONFIG_ANDROID_BINDER_DEVICES 默认 "binder,hwbinder,vndbinder"，正是 redroid
-# 所需，无需改动。内建 = 零新增 .ko：内核更新只换 Image，modules 目录不变。
-# ashmem 主线不存在：redroid 侧须用 androidboot.use_memfd=true。
-function custom_kernel_config__remix_binder() {
-	opts_y+=(
-		CONFIG_ANDROID_BINDER_IPC
-		CONFIG_ANDROID_BINDERFS
-	)
-	kernel_config_modifying_hashes+=("remix_binder=$(declare -f custom_kernel_config__remix_binder | sha256sum | cut -d ' ' -f1)")
-}

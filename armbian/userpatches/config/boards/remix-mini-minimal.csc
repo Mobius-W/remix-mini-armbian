@@ -75,19 +75,6 @@ function custom_kernel_config__remix_ac200() {
 	kernel_config_modifying_hashes+=("remix_ac200=$(declare -f custom_kernel_config__remix_ac200 | sha256sum | cut -d ' ' -f1)")
 }
 
-# ---- Android binder（redroid 容器化 Android 的内核侧要求）------------------
-# 与 remix-mini.csc 中同名函数保持一致（两个 profile 都要 binder）。
-# 6.18.64 armbian/linux 主线 C binder：ANDROID_BINDER_IPC / ANDROID_BINDERFS
-# 都是 bool，只能内建；依赖 MMU && NET 均满足。binder 不在 minimal.disable
-# 裁剪清单里（清单只裁 =m 模块，binder 基线默认 n、不在其中）。
-function custom_kernel_config__remix_binder() {
-	opts_y+=(
-		CONFIG_ANDROID_BINDER_IPC
-		CONFIG_ANDROID_BINDERFS
-	)
-	kernel_config_modifying_hashes+=("remix_binder=$(declare -f custom_kernel_config__remix_binder | sha256sum | cut -d ' ' -f1)")
-}
-
 # ---- 最小内核：只关掉本盒子完全用不到的模块 -------------------------------
 # 由 workflow_dispatch 的 profile=minimal 选择本板配置。full 路径仍用 remix-mini.csc，
 # 行为与 2026-12-05 成功镜像完全一致；这里不改任何“必须驱动”的符号，只裁剪
