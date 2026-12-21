@@ -103,3 +103,22 @@ function custom_kernel_config__remix_compat32() {
 	)
 	kernel_config_modifying_hashes+=("remix_compat32=$(declare -f custom_kernel_config__remix_compat32 | sha256sum | cut -d ' ' -f1)")
 }
+
+# ---- PSI pressure stall info（redroid 内 Android lmkd 存活的前提）-----------
+# 2026-12-21 实机根因：redroid:9 容器里 Android 的 lmkd 反复 exit，HDMI 刷
+# "No kernel memory.pressure_level support (errno=2)"。lmkd 启动时要向内核注册
+# 内存压力监控，二选一：
+#   (a) PSI  -> /proc/pressure/memory（主线 CONFIG_PSI，无 depends，只 select KERNFS）
+#   (b) vmpressure -> cgroup-v1 的 memory.pressure_level
+# 本板 rootfs 是 cgroup-v2 only，没有 v1 的 memory.pressure_level，路线 (b) 不成立；
+# 内核 LMK 驱动（CONFIG_ANDROID_LOW_MEMORY_KILLER）主线 6.18 也不存在。
+# 所以唯一能开、也真正生效的是 CONFIG_PSI=y。不开 PSI：lmkd 进程启动即退出，
+# init 每 5 秒重启一次并刷屏，system_server 反复崩溃（Android 12 表现更剧烈）。
+# PSI_DEFAULT_DISABLED 保持默认 n -> PSI 开机即启用，无需 cmdline psi=1。
+# 与 remix-mini-minimal.csc 中同名函数保持一致（两个 profile 都要 PSI）。
+function custom_kernel_config__remix_psi() {
+	opts_y+=(
+		CONFIG_PSI
+	)
+	kernel_config_modifying_hashes+=("remix_psi=$(declare -f custom_kernel_config__remix_psi | sha256sum | cut -d ' ' -f1)")
+}
