@@ -144,6 +144,20 @@ exec gst-launch-1.0 -v filesrc location="$FILE" ! "$PARSE" ! "$DEC" ! "$SINK"
 EOF
 chmod 755 /usr/local/bin/remix-mini-hwdec
 
+# ---- CPU 调频：常开服务器默认降频节能（2026-12-21 实机验证）----
+# Armbian 的 armbian-hardware-optimize.service 启动时会读取
+# /etc/default/cpufrequtils 并写入 scaling_governor。默认 performance 让
+# H64 长期满频发热；改成 ondemand 后空闲落 480 MHz、负载回到 1008 MHz。
+# 不依赖 cpufrequtils 软件包（是否安装由 Armbian 基础镜像决定）。
+cat > /etc/default/cpufrequtils <<'EOF'
+MIN_SPEED=480000
+MAX_SPEED=1010000
+GOVERNOR=ondemand
+BOOST=false
+EOF
+chmod 644 /etc/default/cpufrequtils
+echo "[remix-mini-opt] cpufreq governor=ondemand (480-1008 MHz) => /etc/default/cpufrequtils"
+
 # Leave a fingerprint so a flashed box can be verified without guessing.
 {
     echo "# Generated at image build time by armbian/userpatches/customize-image.sh"
@@ -153,6 +167,7 @@ chmod 755 /usr/local/bin/remix-mini-hwdec
     echo "plugin: $(basename "$PLUGIN") loaded, ldd clean"
     echo "static-elements: h264parse h265parse filesrc fakesink OK"
     echo "dynamic-elements: v4l2slh264dec v4l2slh265dec (registered at runtime from /dev/media*)"
+    echo "cpufreq: GOVERNOR=$(sed -n 's/^GOVERNOR=//p' /etc/default/cpufrequtils) MIN_SPEED=$(sed -n 's/^MIN_SPEED=//p' /etc/default/cpufrequtils) MAX_SPEED=$(sed -n 's/^MAX_SPEED=//p' /etc/default/cpufrequtils)"
 } > /etc/remix-mini-hwdec.sha256
 chmod 644 /etc/remix-mini-hwdec.sha256
 
