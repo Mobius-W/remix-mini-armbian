@@ -100,7 +100,7 @@ armbian/
 │   ├── 0001-allwinner-ungate-dma-before-dma-sec.patch
 │   ├── sunxi_security.c / sunxi_sip_svc.c / build_bl31.sh
 │   └── README.md
-├── kernel/el3probe/                             # 内核侧 EL3 探针 / 免刷机兜底
+├── kernel/                                      # （el3probe 已于 2027-01-01 移除：BL31 v2 在引导期写 DMA_SEC，不再需要内核侧兜底）
 ├── kodi/                                        # v4l2request shim + prime-watch 守护
 ├── iptv/                                        # bf_selected.m3u8 + 每日更新脚本
 ├── tools/
@@ -226,7 +226,7 @@ bash armbian/tools/preflight.sh              # 确认能 apply
 | 目标 | 入口 |
 |---|---|
 | 刷带 DMA_SEC 修复的 BL31 | `firmware/tf-a/README.md`（`0001-...patch` + `build_bl31.sh` + 替换 FIT 的 `atf` 节点） |
-| 不刷固件、仅验证 DMA_SEC | `kernel/el3probe/README.md`（`modprobe el3probe dowrite=1 val=255`） |
+| 验证 DMA_SEC（诊断，不常驻） | 历史：`kernel/el3probe/`（2027-01-01 已移除；BL31 v2 引导期写 `DMA_SEC=0xff`，LE/Armbian 双路径实机验证） |
 | 3.5 mm / HDMI 出声的 ALSA + DTB 配置 | `docs/结项报告-12-07-双音频通路修复.md` §3.4 / §3.5 |
 | Kodi 硬解 | `kodi/README.md`（v4l2request ffmpeg + shim + `kodi-prime-watch.service`） |
 | IPTV 列表更新 | `iptv/README.md`（`/root/media/bf_selected.m3u8`，54 台） |
@@ -241,8 +241,8 @@ bash armbian/tools/preflight.sh              # 确认能 apply
 
 1. **引导链**：BootROM 只认 TOC0（sector16）。CI 镜像自带 eGON SPL，必须按 `docs/引导说明.md` 走 5.1 root → UMS → 整盘 dd → TOC0-DTB 四步；不要从 FEL 直接拉 UMS（本板 warm reset 会回 BROM）。
 2. **以太网**：生产配置必须 `CONFIG_AC200_PHY=n`，旧 `ac200-phy.ko` 不能进 deb/rootfs/initramfs，否则与新 PHY 驱动抢同一个 ID。`x-powers,xmii-rx-clock-inverted` 已证伪，不要加回。IP 由 DHCP 分配，历史 102/103/104 都出现过，别写死。
-3. **内核升级**：`linux-dtb` 会用源码编出的本板 DTB 覆盖 `/boot/dtb/`（内容与本镜像一致，不用手工恢复）；TOC0 读的 `-pc` 兼容副本不会随包更新，DTS 改过就要重刷镜像。`el3probe.ko` 需按 vermagic 重编。
+3. **内核升级**：`linux-dtb` 会用源码编出的本板 DTB 覆盖 `/boot/dtb/`（内容与本镜像一致，不用手工恢复）；TOC0 读的 `-pc` 兼容副本不会随包更新，DTS 改过就要重刷镜像。
 4. **硬解依赖第三方 ffmpeg 降级**：7.1.3-v4l2request1 替代 trixie-security 的 7.1.6，会丢该版本安全修复；本机为内网播放盒，风险可接受。Kodi 升级后若 shim 失效，只退回软解，不会崩。
 5. **散热**：硬解后 CPU 大降但温度只降 5–8 °C（82–88 °C，关机线 105 °C），瓶颈转向 GPU / 无风扇机身；长时间播 1080i 建议加散热。
-6. **TF-A 热启动边界**：`bl31_warm_entrypoint()` 不重跑 `bl31_platform_setup()`；RMR 热启动若复位 DMA_SEC，需把 helper 挂到 warm entry 或保留 `el3probe.ko` 兜底。
+6. **TF-A 热启动边界**：`bl31_warm_entrypoint()` 不重跑 `bl31_platform_setup()`；RMR 热启动若复位 DMA_SEC，需把 helper 挂到 warm entry（el3probe 兜底已于 2027-01-01 移除，不再保留）。
 7. **与 Android 线隔离**：v1.8 是“假 8.1”，不能当 golden reference；8.1 bootloop 线已放弃，本工程不碰。
